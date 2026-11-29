@@ -201,6 +201,32 @@ test("users can update only their own public profile without exposing private fi
   );
 });
 
+test("dashboard preferences are private and limited to supported widgets", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").firestore();
+  const otherUser = testEnv.authenticatedContext("attacker").firestore();
+  const visitor = testEnv.unauthenticatedContext().firestore();
+  const preferences = {
+    version: 1,
+    widgetIds: ["products", "drafts"],
+    wideWidgetIds: ["drafts"],
+    updatedAt: new Date(),
+  };
+  const ownerRef = doc(owner, "users", "publicUser", "private", "dashboard");
+  const otherUserRef = doc(otherUser, "users", "publicUser", "private", "dashboard");
+  const visitorRef = doc(visitor, "users", "publicUser", "private", "dashboard");
+
+  await assertSucceeds(getDoc(ownerRef));
+  assert.equal((await getDoc(ownerRef)).exists(), false);
+  await assertSucceeds(setDoc(ownerRef, preferences));
+  await assertSucceeds(getDoc(ownerRef));
+  await assertFails(getDoc(otherUserRef));
+  await assertFails(getDoc(visitorRef));
+  await assertFails(setDoc(otherUserRef, preferences));
+  await assertFails(setDoc(ownerRef, { ...preferences, widgetIds: ["unknown"] }));
+  await assertFails(setDoc(ownerRef, { ...preferences, widgetIds: ["products", "products"] }));
+  await assertFails(setDoc(ownerRef, { ...preferences, wideWidgetIds: ["orders"] }));
+});
+
 test("profile image URLs are optional HTTPS URLs within the size limit", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const userRef = doc(owner, "users", "publicUser");

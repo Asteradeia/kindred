@@ -22,7 +22,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
   }, [isMobileOpen]);
 
   return (
-    <div className="flex min-h-[calc(100vh-72px)] flex-1 bg-[#faf8f5] text-[#30283a]">
+    <div className="flex min-h-[calc(100vh-72px)] flex-1 overflow-x-clip bg-[#faf8f5] text-[#30283a]">
       {isMobileOpen && (
         <button
           type="button"
@@ -147,7 +147,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main id="dashboard-main" className="px-4 py-7 sm:px-7 lg:px-10">
+        <main id="dashboard-main" className="min-w-0 overflow-x-clip px-4 py-7 sm:px-7 lg:px-10">
           {children}
         </main>
       </div>

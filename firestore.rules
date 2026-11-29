@@ -86,6 +86,31 @@ service cloud.firestore {
         && get(profilePath).data.usernameNormalized == data.username;
     }
 
+    function validDashboardPreferences(data) {
+      return data.keys().hasOnly([
+          'version',
+          'widgetIds',
+          'wideWidgetIds',
+          'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'version',
+          'widgetIds',
+          'wideWidgetIds',
+          'updatedAt'
+        ])
+        && data.version == 1
+        && data.widgetIds is list
+        && data.widgetIds.size() <= 4
+        && data.widgetIds.toSet().size() == data.widgetIds.size()
+        && data.widgetIds.hasOnly(['products', 'orders', 'deadlines', 'drafts'])
+        && data.wideWidgetIds is list
+        && data.wideWidgetIds.size() <= 4
+        && data.wideWidgetIds.toSet().size() == data.wideWidgetIds.size()
+        && data.wideWidgetIds.hasOnly(data.widgetIds)
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{uid} {
       allow get: if owns(uid)
         || (
@@ -122,27 +147,37 @@ service cloud.firestore {
       allow delete: if owns(uid);
 
       match /private/{documentId} {
-        allow read: if owns(uid) && documentId == 'settings';
+        allow read: if owns(uid)
+          && documentId in ['settings', 'dashboard'];
         allow create, update: if owns(uid)
-          && documentId == 'settings'
-          && request.resource.data.keys().hasOnly(['notificationPreferences'])
-          && request.resource.data.notificationPreferences.keys().hasOnly([
-            'likes',
-            'comments',
-            'follows',
-            'commissions'
-          ])
-          && request.resource.data.notificationPreferences.keys().hasAll([
-            'likes',
-            'comments',
-            'follows',
-            'commissions'
-          ])
-          && request.resource.data.notificationPreferences.likes is bool
-          && request.resource.data.notificationPreferences.comments is bool
-          && request.resource.data.notificationPreferences.follows is bool
-          && request.resource.data.notificationPreferences.commissions is bool;
-        allow delete: if owns(uid) && documentId == 'settings';
+          && (
+            (
+              documentId == 'settings'
+              && request.resource.data.keys().hasOnly(['notificationPreferences'])
+              && request.resource.data.notificationPreferences.keys().hasOnly([
+                'likes',
+                'comments',
+                'follows',
+                'commissions'
+              ])
+              && request.resource.data.notificationPreferences.keys().hasAll([
+                'likes',
+                'comments',
+                'follows',
+                'commissions'
+              ])
+              && request.resource.data.notificationPreferences.likes is bool
+              && request.resource.data.notificationPreferences.comments is bool
+              && request.resource.data.notificationPreferences.follows is bool
+              && request.resource.data.notificationPreferences.commissions is bool
+            )
+            || (
+              documentId == 'dashboard'
+              && validDashboardPreferences(request.resource.data)
+            )
+          );
+        allow delete: if owns(uid)
+          && documentId in ['settings', 'dashboard'];
       }
     }
 
