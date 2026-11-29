@@ -37,6 +37,8 @@ export interface UserProfile {
   username: string;
   usernameNormalized: string;
   about: string;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
   interests: CreativeInterest[];
   profileVisibility: ProfileVisibility;
   notificationPreferences: NotificationPreferences;
@@ -47,6 +49,8 @@ export interface UserProfileInput {
   displayName: string;
   username: string;
   about: string;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
   interests: CreativeInterest[];
   profileVisibility?: ProfileVisibility;
   notificationPreferences?: NotificationPreferences;
@@ -79,6 +83,24 @@ export function isValidUsername(username: string): boolean {
 
 function isCreativeInterest(value: unknown): value is CreativeInterest {
   return CREATIVE_INTERESTS.some((interest) => interest === value);
+}
+
+function validateProfileImageUrl(
+  label: string,
+  value: string | null | undefined,
+): void {
+  if (value == null) return;
+
+  let isHttpsUrl = false;
+  try {
+    isHttpsUrl = new URL(value).protocol === "https:";
+  } catch {
+    // Invalid URLs are rejected below.
+  }
+
+  if (!isHttpsUrl || value.length > 2048) {
+    throw new Error(`${label} URL must be a valid HTTPS URL under 2048 characters.`);
+  }
 }
 
 function parseNotificationPreferences(value: unknown): NotificationPreferences {
@@ -133,6 +155,8 @@ function parseUserProfile(
     username,
     usernameNormalized,
     about,
+    avatarUrl: typeof data.avatarUrl === "string" ? data.avatarUrl : null,
+    bannerUrl: typeof data.bannerUrl === "string" ? data.bannerUrl : null,
     interests,
     profileVisibility:
       data.profileVisibility === "private" ? "private" : "public",
@@ -283,6 +307,8 @@ export async function saveUserProfile(
   if (about.length > 200) {
     throw new Error("Your biography must be 200 characters or fewer.");
   }
+  validateProfileImageUrl("Profile picture", input.avatarUrl);
+  validateProfileImageUrl("Banner", input.bannerUrl);
   if (RESERVED_USERNAMES.has(usernameNormalized)) {
     throw new UsernameTakenError();
   }
@@ -291,6 +317,9 @@ export async function saveUserProfile(
   const userRef = doc(db, "users", uid);
   const privateSettingsRef = doc(db, "users", uid, "private", "settings");
   const interests = [...new Set(input.interests.filter(isCreativeInterest))];
+
+  let savedAvatarUrl: string | null = null;
+  let savedBannerUrl: string | null = null;
 
   await runTransaction(db, async (transaction) => {
     const [usernameSnapshot, userSnapshot] = await Promise.all([
@@ -330,6 +359,15 @@ export async function saveUserProfile(
       username: usernameNormalized,
       updatedAt: serverTimestamp(),
     });
+    const userData = userSnapshot.data();
+    const avatarUrl = input.avatarUrl === undefined
+      ? (typeof userData?.avatarUrl === "string" ? userData.avatarUrl : null)
+      : input.avatarUrl;
+    const bannerUrl = input.bannerUrl === undefined
+      ? (typeof userData?.bannerUrl === "string" ? userData.bannerUrl : null)
+      : input.bannerUrl;
+    savedAvatarUrl = avatarUrl;
+    savedBannerUrl = bannerUrl;
     transaction.set(
       userRef,
       {
@@ -338,6 +376,8 @@ export async function saveUserProfile(
         username: usernameNormalized,
         usernameNormalized,
         about,
+        avatarUrl,
+        bannerUrl,
         interests,
         profileVisibility: input.profileVisibility ?? "public",
         profileComplete: true,
@@ -361,6 +401,8 @@ export async function saveUserProfile(
     username: usernameNormalized,
     usernameNormalized,
     about,
+    avatarUrl: savedAvatarUrl,
+    bannerUrl: savedBannerUrl,
     interests,
     profileVisibility: input.profileVisibility ?? "public",
     notificationPreferences:

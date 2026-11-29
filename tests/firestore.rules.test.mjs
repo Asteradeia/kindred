@@ -201,6 +201,19 @@ test("users can update only their own public profile without exposing private fi
   );
 });
 
+test("profile image URLs are optional HTTPS URLs within the size limit", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").firestore();
+  const userRef = doc(owner, "users", "publicUser");
+
+  await assertSucceeds(updateDoc(userRef, {
+    avatarUrl: "https://firebasestorage.googleapis.com/v0/b/demo-kindred/o/avatar.png",
+  }));
+  await assertSucceeds(updateDoc(userRef, { bannerUrl: null }));
+  await assertFails(updateDoc(userRef, { avatarUrl: "http://example.test/avatar.png" }));
+  await assertFails(updateDoc(userRef, { avatarUrl: "https://" }));
+  await assertFails(updateDoc(userRef, { bannerUrl: `https://${"a".repeat(2042)}` }));
+});
+
 test("profile creation and username claims must be atomic and unique", async () => {
   const newUserDb = testEnv.authenticatedContext("newUser").firestore();
   const newProfile = profile("newUser", "New Artist", "new_artist");

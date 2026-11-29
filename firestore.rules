@@ -29,6 +29,8 @@ service cloud.firestore {
           'username',
           'usernameNormalized',
           'about',
+          'avatarUrl',
+          'bannerUrl',
           'interests',
           'profileVisibility',
           'profileComplete',
@@ -53,6 +55,16 @@ service cloud.firestore {
         && request.resource.data.username == request.resource.data.usernameNormalized
         && request.resource.data.about is string
         && request.resource.data.about.size() <= 200
+        && (!request.resource.data.keys().hasAny(['avatarUrl'])
+          || request.resource.data.avatarUrl == null
+          || (request.resource.data.avatarUrl is string
+            && request.resource.data.avatarUrl.size() <= 2048
+            && request.resource.data.avatarUrl.matches('^https://.+/.+$')))
+        && (!request.resource.data.keys().hasAny(['bannerUrl'])
+          || request.resource.data.bannerUrl == null
+          || (request.resource.data.bannerUrl is string
+            && request.resource.data.bannerUrl.size() <= 2048
+            && request.resource.data.bannerUrl.matches('^https://.+/.+$')))
         && request.resource.data.interests is list
         && request.resource.data.profileVisibility in ['public', 'private']
         && request.resource.data.profileComplete == true;
@@ -96,6 +108,8 @@ service cloud.firestore {
           'username',
           'usernameNormalized',
           'about',
+          'avatarUrl',
+          'bannerUrl',
           'interests',
           'profileVisibility',
           'profileComplete',
