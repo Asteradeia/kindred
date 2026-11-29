@@ -56,9 +56,9 @@ export default function CreatorProfile() {
               >
                 {isFollowing ? "Following ✓" : "+ Follow"}
               </button>
-              <button className="rounded-full border border-[#dcd2e2] bg-white px-6 py-2.5 text-sm text-[#75558c] transition hover:bg-[#eee8f2]">
+              <Link href="/messages?to=mossandmoon" className="rounded-full border border-[#dcd2e2] bg-white px-6 py-2.5 text-sm text-[#75558c] transition hover:bg-[#eee8f2]">
                 Message
-              </button>
+              </Link>
               <button aria-label="More profile options" className="rounded-full border border-[#dcd2e2] bg-white px-4 py-2.5 text-[#75558c] hover:bg-[#eee8f2]">
                 ···
               </button>

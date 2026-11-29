@@ -20,7 +20,7 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { deleteObject, ref, uploadBytes } from "firebase/storage";
+import { deleteObject, getBytes, ref, uploadBytes } from "firebase/storage";
 
 const projectId = "demo-kindred";
 const notificationPreferences = {
@@ -425,13 +425,15 @@ test("post writes require the authenticated author's profile identity", async ()
 
 test("private posts and comments are limited to the creator and accepted followers", async () => {
   const visitor = testEnv.unauthenticatedContext().firestore();
-  const stranger = testEnv.authenticatedContext("attacker").firestore();
+  const stranger = testEnv.authenticatedContext("publicUser").firestore();
+  const commentAuthor = testEnv.authenticatedContext("attacker").firestore();
   const follower = testEnv.authenticatedContext("trustedFollower").firestore();
   const creator = testEnv.authenticatedContext("privateUser").firestore();
 
   await assertFails(getDoc(doc(visitor, "posts", "private-post")));
   await assertFails(getDoc(doc(stranger, "posts", "private-post")));
   await assertFails(getDoc(doc(stranger, "comments", "private-comment")));
+  await assertSucceeds(getDoc(doc(commentAuthor, "comments", "private-comment")));
   await assertSucceeds(getDoc(doc(follower, "posts", "private-post")));
   await assertSucceeds(getDoc(doc(follower, "comments", "private-comment")));
   await assertSucceeds(getDoc(doc(creator, "posts", "private-post")));
@@ -439,6 +441,36 @@ test("private posts and comments are limited to the creator and accepted followe
     getDocs(query(collection(visitor, "posts"), where("visibility", "==", "public"))),
   );
   await assertFails(getDocs(collection(visitor, "posts")));
+});
+
+test("portfolio items follow creator profile visibility and owner write access", async () => {
+  const privateCreator = testEnv.authenticatedContext("privateUser").firestore();
+  const publicCreator = testEnv.authenticatedContext("publicUser").firestore();
+  const stranger = testEnv.authenticatedContext("attacker").firestore();
+  const follower = testEnv.authenticatedContext("trustedFollower").firestore();
+  const privateItem = doc(privateCreator, "users", "privateUser", "portfolio", "piece-1");
+  const publicItem = doc(publicCreator, "users", "publicUser", "portfolio", "piece-2");
+
+  await assertSucceeds(setDoc(privateItem, {
+    title: "Private illustration",
+    imagePath: "users/privateUser/portfolio/piece-1",
+    createdAt: new Date(),
+  }));
+  await assertFails(getDoc(doc(stranger, "users", "privateUser", "portfolio", "piece-1")));
+  await assertSucceeds(getDoc(doc(follower, "users", "privateUser", "portfolio", "piece-1")));
+  await assertFails(deleteDoc(doc(stranger, "users", "privateUser", "portfolio", "piece-1")));
+  await assertSucceeds(setDoc(publicItem, {
+    title: "Public painting",
+    imagePath: "users/publicUser/portfolio/piece-2",
+    createdAt: new Date(),
+  }));
+  await assertSucceeds(getDoc(doc(
+    testEnv.unauthenticatedContext().firestore(),
+    "users",
+    "publicUser",
+    "portfolio",
+    "piece-2",
+  )));
 });
 
 test("comment writes bind display name and username to the authenticated profile", async () => {
@@ -471,9 +503,7 @@ test("account content cleanup can delete only the signed-in user's documents", a
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const [ownedPosts, ownedComments] = await Promise.all([
     getDocs(query(collection(owner, "posts"), where("authorUid", "==", "publicUser"))),
-    getDocs(
-      query(collection(owner, "comments"), where("authorUid", "==", "publicUser")),
-    ),
+    getDocs(query(collection(owner, "comments"), where("authorUid", "==", "publicUser"))),
   ]);
   const batch = writeBatch(owner);
   [...ownedPosts.docs, ...ownedComments.docs].forEach((document) => {
@@ -481,16 +511,13 @@ test("account content cleanup can delete only the signed-in user's documents", a
   });
 
   await assertSucceeds(batch.commit());
-  assert.equal((await getDoc(doc(owner, "posts", "foreign-post"))).exists(), true);
-  assert.equal(
-    (await getDoc(doc(owner, "comments", "foreign-comment"))).exists(),
-    true,
-  );
-  assert.equal((await getDoc(doc(owner, "posts", "owned-post"))).exists(), false);
-  assert.equal(
-    (await getDoc(doc(owner, "comments", "owned-comment"))).exists(),
-    false,
-  );
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore();
+    assert.equal((await getDoc(doc(database, "posts", "foreign-post"))).exists(), true);
+    assert.equal((await getDoc(doc(database, "comments", "foreign-comment"))).exists(), true);
+    assert.equal((await getDoc(doc(database, "posts", "owned-post"))).exists(), false);
+    assert.equal((await getDoc(doc(database, "comments", "owned-comment"))).exists(), false);
+  });
 });
 
 test("storage uploads are owner-only, image-only, and limited to five megabytes", async () => {
@@ -525,4 +552,237 @@ test("storage uploads are owner-only, image-only, and limited to five megabytes"
     deleteObject(ref(otherUser, "users/publicUser/posts/image.png")),
   );
   await assertSucceeds(deleteObject(ownerImage));
+});
+
+test("private profile and post images require creator or accepted-follower access", async () => {
+  const creator = testEnv.authenticatedContext("privateUser").storage();
+  const stranger = testEnv.unauthenticatedContext().storage();
+  const follower = testEnv.authenticatedContext("trustedFollower").storage();
+  const image = new Uint8Array([137, 80, 78, 71]);
+  const profileImage = ref(creator, "users/privateUser/profile/avatar.png");
+  const postImage = ref(creator, "users/privateUser/posts/private-post");
+
+  await uploadBytes(profileImage, image, { contentType: "image/png" });
+  await uploadBytes(postImage, image, { contentType: "image/png" });
+  await assertFails(getBytes(ref(stranger, "users/privateUser/profile/avatar.png")));
+  await assertFails(getBytes(ref(stranger, "users/privateUser/posts/private-post")));
+  await assertSucceeds(getBytes(ref(follower, "users/privateUser/profile/avatar.png")));
+  await assertSucceeds(getBytes(ref(follower, "users/privateUser/posts/private-post")));
+});
+
+test("commission listings are owner-managed and drafts stay private", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").firestore();
+  const visitor = testEnv.unauthenticatedContext().firestore();
+  const listing = {
+    creatorUid: "publicUser",
+    creatorName: "Public Artist",
+    creatorUsername: "public_artist",
+    title: "Custom illustration",
+    description: "A custom piece",
+    coverImagePath: null,
+    galleryImagePaths: [],
+    category: "Illustration",
+    tags: [],
+    themes: [],
+    styles: [],
+    priceType: "starting",
+    startingPrice: 25,
+    packages: [],
+    turnaround: "Two weeks",
+    revisionPolicy: "One revision",
+    licensingTerms: "Personal use",
+    additionalOptions: [],
+    availability: "open",
+    status: "draft",
+    formFields: [],
+  };
+
+  await assertSucceeds(setDoc(doc(owner, "commissionListings", "draft-1"), listing));
+  await assertFails(getDoc(doc(visitor, "commissionListings", "draft-1")));
+  await assertFails(updateDoc(doc(testEnv.authenticatedContext("attacker").firestore(), "commissionListings", "draft-1"), {
+    status: "published",
+  }));
+  await assertSucceeds(updateDoc(doc(owner, "commissionListings", "draft-1"), {
+    status: "published",
+  }));
+  await assertSucceeds(getDoc(doc(visitor, "commissionListings", "draft-1")));
+});
+
+test("commission requests are private to their participants and creator-reviewed", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionListings", "open-1"), {
+      creatorUid: "publicUser",
+      title: "Custom illustration",
+      status: "published",
+      availability: "open",
+      formFields: [],
+    });
+    await setDoc(doc(context.firestore(), "commissionRequests", "foreign-request"), {
+      listingId: "elsewhere",
+      listingTitle: "A different commission",
+      requesterUid: "otherCustomer",
+      creatorUid: "privateUser",
+      formAnswers: {},
+      attachmentPaths: [],
+      initialMessage: "Private to a different creator and customer.",
+      status: "submitted",
+      creatorNote: "",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  const requester = testEnv.authenticatedContext("attacker").firestore();
+  const creator = testEnv.authenticatedContext("publicUser").firestore();
+  const stranger = testEnv.authenticatedContext("privateUser").firestore();
+  const request = {
+    listingId: "open-1",
+    listingTitle: "Custom illustration",
+    requesterUid: "attacker",
+    creatorUid: "publicUser",
+    formAnswers: { idea: "A garden fox" },
+    attachmentPaths: [],
+    initialMessage: "Could you make this?",
+    status: "submitted",
+    creatorNote: "",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  await assertSucceeds(setDoc(doc(requester, "commissionRequests", "request-1"), request));
+  await assertSucceeds(getDoc(doc(requester, "commissionRequests", "request-1")));
+  await assertSucceeds(getDoc(doc(creator, "commissionRequests", "request-1")));
+  await assertFails(getDoc(doc(stranger, "commissionRequests", "request-1")));
+  await assertFails(getDoc(doc(creator, "commissionRequests", "foreign-request")));
+  await assertSucceeds(getDocs(query(
+    collection(creator, "commissionRequests"),
+    where("creatorUid", "==", "publicUser"),
+  )));
+  await assertSucceeds(getDocs(query(
+    collection(requester, "commissionRequests"),
+    where("requesterUid", "==", "attacker"),
+  )));
+  await assertFails(getDocs(collection(stranger, "commissionRequests")));
+  await assertFails(updateDoc(doc(requester, "commissionRequests", "request-1"), {
+    status: "declined",
+  }));
+  await assertFails(updateDoc(doc(requester, "commissionRequests", "request-1"), {
+    quotedPrice: 1,
+  }));
+  await assertFails(updateDoc(doc(requester, "commissionRequests", "request-1"), {
+    acceptanceStatus: "accepted",
+  }));
+  await assertFails(updateDoc(doc(creator, "commissionRequests", "request-1"), {
+    acceptanceStatus: "accepted",
+  }));
+  await assertFails(updateDoc(doc(creator, "commissionRequests", "request-1"), {
+    formAnswers: { idea: "Changed after submission" },
+  }));
+  await assertSucceeds(updateDoc(doc(creator, "commissionRequests", "request-1"), {
+    status: "underDiscussion",
+    creatorNote: "Please share a reference.",
+    updatedAt: new Date(),
+  }));
+  await assertSucceeds(updateDoc(doc(requester, "commissionRequests", "request-1"), {
+    status: "cancelled",
+    updatedAt: new Date(),
+  }));
+  await assertFails(updateDoc(doc(creator, "commissionRequests", "request-1"), {
+    status: "underDiscussion",
+    updatedAt: new Date(),
+  }));
+  await assertFails(deleteDoc(doc(requester, "commissionRequests", "request-1")));
+});
+
+test("commission messages are private, immutable participant messages and creator-only quotes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionRequests", "message-request"), {
+      requesterUid: "attacker",
+      creatorUid: "publicUser",
+      status: "underDiscussion",
+    });
+  });
+  const requester = testEnv.authenticatedContext("attacker").firestore();
+  const creator = testEnv.authenticatedContext("publicUser").firestore();
+  const stranger = testEnv.authenticatedContext("privateUser").firestore();
+  const messagePath = (database, messageId) => doc(
+    database,
+    "commissionRequests",
+    "message-request",
+    "messages",
+    messageId,
+  );
+  const textMessage = {
+    senderUid: "attacker",
+    type: "text",
+    text: "I have a reference for the project.",
+    createdAt: new Date(),
+  };
+
+  await assertSucceeds(setDoc(messagePath(requester, "customer-message"), textMessage));
+  await assertSucceeds(getDoc(messagePath(creator, "customer-message")));
+  await assertFails(getDoc(messagePath(stranger, "customer-message")));
+  await assertFails(setDoc(messagePath(stranger, "forged-message"), {
+    ...textMessage,
+    senderUid: "privateUser",
+  }));
+  await assertFails(updateDoc(messagePath(requester, "customer-message"), {
+    text: "Edited after sending",
+  }));
+  await assertFails(deleteDoc(messagePath(creator, "customer-message")));
+
+  const quote = {
+    senderUid: "publicUser",
+    type: "quote",
+    quote: {
+      price: 85,
+      deliverables: "Full-colour illustration and high-resolution file.",
+      deadline: "14 days",
+      revisionsIncluded: 2,
+      notes: "Final delivery is a PNG.",
+    },
+    createdAt: new Date(),
+  };
+  await assertSucceeds(setDoc(messagePath(creator, "creator-quote"), quote));
+  await assertSucceeds(getDoc(messagePath(requester, "creator-quote")));
+  await assertFails(updateDoc(messagePath(requester, "creator-quote"), {
+    quote: { ...quote.quote, price: 1 },
+  }));
+  await assertFails(updateDoc(messagePath(creator, "creator-quote"), {
+    quote: { ...quote.quote, price: 1 },
+  }));
+  await assertFails(setDoc(messagePath(requester, "forged-quote"), {
+    ...quote,
+    senderUid: "attacker",
+  }));
+  await assertFails(setDoc(messagePath(creator, "invalid-quote"), {
+    ...quote,
+    quote: { ...quote.quote, price: -1 },
+  }));
+  await assertFails(setDoc(messagePath(creator, "system-message"), {
+    senderUid: "publicUser",
+    type: "system",
+    text: "Status changed",
+    createdAt: new Date(),
+  }));
+});
+
+test("commission request attachments are readable only by participants", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionRequests", "attachment-request"), {
+      requesterUid: "attacker",
+      creatorUid: "publicUser",
+    });
+  });
+  const requester = testEnv.authenticatedContext("attacker").storage();
+  const creator = testEnv.authenticatedContext("publicUser").storage();
+  const stranger = testEnv.authenticatedContext("privateUser").storage();
+  const attachmentPath = "commission-requests/attachment-request/reference.png";
+  const attachment = ref(requester, attachmentPath);
+
+  await assertSucceeds(uploadBytes(attachment, new Uint8Array([137, 80, 78, 71]), {
+    contentType: "image/png",
+  }));
+  await assertSucceeds(getBytes(ref(creator, attachmentPath)));
+  await assertFails(getBytes(ref(stranger, attachmentPath)));
+  await assertFails(getBytes(ref(testEnv.unauthenticatedContext().storage(), attachmentPath)));
 });

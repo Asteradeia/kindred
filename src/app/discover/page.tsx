@@ -460,7 +460,7 @@ setSavedPosts(getBookmarks().map((item) => item.id));
         </section>
 
         {/* Creators */}
-        <section className="mt-14">
+        <section id="creators" className="mt-14 scroll-mt-24">
           <div className="mb-5">
             <h2 className="font-serif text-2xl">Find your kindred</h2>
             <p className="mt-1 text-sm text-[#827a89]">

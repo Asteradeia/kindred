@@ -106,12 +106,14 @@ service cloud.firestore {
           || request.resource.data.avatarUrl == null
           || (request.resource.data.avatarUrl is string
             && request.resource.data.avatarUrl.size() <= 2048
-            && request.resource.data.avatarUrl.matches('^https://.+/.+$')))
+            && (request.resource.data.avatarUrl.matches('^https://.+/.+$')
+              || request.resource.data.avatarUrl.matches('^users/[A-Za-z0-9_-]+/profile/[A-Za-z0-9._-]+$'))))
         && (!request.resource.data.keys().hasAny(['bannerUrl'])
           || request.resource.data.bannerUrl == null
           || (request.resource.data.bannerUrl is string
             && request.resource.data.bannerUrl.size() <= 2048
-            && request.resource.data.bannerUrl.matches('^https://.+/.+$')))
+            && (request.resource.data.bannerUrl.matches('^https://.+/.+$')
+              || request.resource.data.bannerUrl.matches('^users/[A-Za-z0-9_-]+/profile/[A-Za-z0-9._-]+$'))))
         && request.resource.data.interests is list
         && request.resource.data.profileVisibility in ['public', 'private']
         && request.resource.data.profileComplete == true;
@@ -156,6 +158,72 @@ service cloud.firestore {
         && data.wideWidgetIds.toSet().size() == data.wideWidgetIds.size()
         && data.wideWidgetIds.hasOnly(data.widgetIds)
         && data.updatedAt is timestamp;
+    }
+
+    function commissionRequestPath(requestId) {
+      return /databases/$(database)/documents/commissionRequests/$(requestId);
+    }
+
+    function isCommissionParticipant(requestId) {
+      let path = commissionRequestPath(requestId);
+      return signedIn()
+        && exists(path)
+        && (get(path).data.requesterUid == request.auth.uid
+          || get(path).data.creatorUid == request.auth.uid);
+    }
+
+    function isCommissionCreator(requestId) {
+      let path = commissionRequestPath(requestId);
+      return signedIn()
+        && exists(path)
+        && get(path).data.creatorUid == request.auth.uid;
+    }
+
+    function validCommissionQuote(data) {
+      return data is map
+        && data.keys().hasOnly([
+          'price', 'deliverables', 'deadline', 'revisionsIncluded', 'notes'
+        ])
+        && data.keys().hasAll(['price', 'deliverables', 'deadline', 'revisionsIncluded'])
+        && data.price is number
+        && data.price > 0
+        && data.deliverables is string
+        && data.deliverables.size() > 0
+        && data.deliverables.size() <= 5000
+        && data.deadline is string
+        && data.deadline.size() <= 100
+        && data.revisionsIncluded is int
+        && data.revisionsIncluded >= 0
+        && (!data.keys().hasAny(['notes'])
+          || (data.notes is string && data.notes.size() <= 2000));
+    }
+
+    function canReadPost(data) {
+      return (data.keys().hasAny(['visibility']) && data.visibility == 'public')
+        || (data.keys().hasAny(['visibility'])
+          && data.visibility == 'private'
+          && data.authorUid is string
+          && canReadCreatorContent(data.authorUid))
+        || (!data.keys().hasAny(['visibility'])
+          && data.authorUid is string
+          && (owns(data.authorUid) || profileIsPublic(data.authorUid)));
+    }
+
+    function canReadComment(data) {
+      return data.authorUid is string && request.auth != null
+        && request.auth.uid == data.authorUid
+        ? true
+        : ((data.keys().hasAny(['visibility']) && data.visibility == 'public')
+          || (data.keys().hasAny(['visibility'])
+            && data.visibility == 'private'
+            && data.postAuthorUid is string
+            && canReadCreatorContent(data.postAuthorUid))
+          || (!data.keys().hasAny(['visibility'])
+            && data.keys().hasAny(['postId'])
+            && exists(/databases/$(database)/documents/posts/$(data.postId))
+            && get(/databases/$(database)/documents/posts/$(data.postId)).data.authorUid is string
+            && (owns(get(/databases/$(database)/documents/posts/$(data.postId)).data.authorUid)
+              || profileIsPublic(get(/databases/$(database)/documents/posts/$(data.postId)).data.authorUid))));
     }
 
     match /users/{uid} {
@@ -247,6 +315,20 @@ service cloud.firestore {
             .hasOnly(['status', 'updatedAt']);
         allow delete: if owns(uid) || owns(followerUid);
       }
+      match /portfolio/{itemId} {
+        allow read: if owns(uid) || profileIsPublic(uid) || acceptedFollower(uid);
+        allow create, update: if owns(uid)
+          && request.resource.data.keys().hasOnly(['title', 'imagePath', 'createdAt'])
+          && request.resource.data.keys().hasAll(['title', 'imagePath', 'createdAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 80
+          && request.resource.data.imagePath is string
+          && request.resource.data.imagePath.size() <= 2048
+          && request.resource.data.imagePath.matches('^users/[A-Za-z0-9_-]+/portfolio/[A-Za-z0-9_-]+$')
+          && request.resource.data.createdAt is timestamp;
+        allow delete: if owns(uid);
+      }
     }
 
     match /usernames/{username} {
@@ -279,11 +361,7 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow read: if resource.data.visibility == 'public'
-        || (resource.data.visibility == 'private'
-          && canReadCreatorContent(resource.data.authorUid))
-        || (!resource.data.keys().hasAny(['visibility'])
-          && (owns(resource.data.authorUid) || profileIsPublic(resource.data.authorUid)));
+      allow get, list: if canReadPost(resource.data);
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'authorUid',
@@ -329,13 +407,7 @@ service cloud.firestore {
     }
 
     match /comments/{commentId} {
-      allow read: if resource.data.visibility == 'public'
-        || (resource.data.visibility == 'private'
-          && canReadCreatorContent(resource.data.postAuthorUid))
-        || (!resource.data.keys().hasAny(['visibility'])
-          && exists(/databases/$(database)/documents/posts/$(resource.data.postId))
-          && (owns(get(/databases/$(database)/documents/posts/$(resource.data.postId)).data.authorUid)
-            || profileIsPublic(get(/databases/$(database)/documents/posts/$(resource.data.postId)).data.authorUid)));
+      allow get, list: if canReadComment(resource.data);
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'postId',
@@ -355,6 +427,9 @@ service cloud.firestore {
           == request.resource.data.postAuthorUid
         && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.visibility
           == request.resource.data.visibility
+        && ((request.resource.data.visibility == 'public'
+            && profileIsPublic(request.resource.data.postAuthorUid))
+          || request.resource.data.visibility == 'private')
         && request.resource.data.content is string
         && request.resource.data.content.size() > 0
         && request.resource.data.content.size() <= 2000
@@ -370,9 +445,154 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['visibility', 'postAuthorUid'])
           && request.resource.data.postAuthorUid == request.auth.uid
-          && request.resource.data.visibility in ['public', 'private'])
+          && request.resource.data.visibility in ['public', 'private']
+          && (request.resource.data.visibility == 'private'
+            || profileIsPublic(request.auth.uid)))
       );
       allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
+    }
+
+    match /commissionListings/{listingId} {
+      allow get, list: if resource.data.status == 'published'
+        || (signedIn() && resource.data.creatorUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.creatorUid == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.profileComplete == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName == request.resource.data.creatorName
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameNormalized == request.resource.data.creatorUsername
+        && validCommissionListing(request.resource.data);
+      allow update: if signedIn()
+        && resource.data.creatorUid == request.auth.uid
+        && request.resource.data.creatorUid == resource.data.creatorUid
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName == request.resource.data.creatorName
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameNormalized == request.resource.data.creatorUsername
+        && validCommissionListing(request.resource.data);
+      allow delete: if signedIn() && resource.data.creatorUid == request.auth.uid;
+    }
+
+    match /commissionRequests/{requestId} {
+      allow get, list: if signedIn()
+        && (resource.data.requesterUid == request.auth.uid
+          || resource.data.creatorUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'listingId', 'listingTitle', 'requesterUid', 'creatorUid',
+          'formAnswers', 'attachmentPaths', 'initialMessage', 'status',
+          'creatorNote', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'listingId', 'listingTitle', 'requesterUid', 'creatorUid',
+          'formAnswers', 'attachmentPaths', 'initialMessage', 'status',
+          'creatorNote', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.requesterUid != request.resource.data.creatorUid
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.formAnswers is map
+        && request.resource.data.attachmentPaths is list
+        && request.resource.data.attachmentPaths.size() <= 10
+        && request.resource.data.initialMessage is string
+        && request.resource.data.initialMessage.size() > 0
+        && request.resource.data.initialMessage.size() <= 5000
+        && request.resource.data.creatorNote == ''
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp
+        && exists(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId))
+        && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.creatorUid == request.resource.data.creatorUid
+        && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.status == 'published'
+        && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.availability == 'open';
+      allow update: if signedIn()
+        && (
+          (resource.data.creatorUid == request.auth.uid
+            && resource.data.status in ['submitted', 'underDiscussion', 'awaitingCustomer']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'creatorNote', 'updatedAt'
+            ])
+            && request.resource.data.status in ['underDiscussion', 'awaitingCustomer', 'declined']
+            && request.resource.data.creatorNote is string
+            && request.resource.data.creatorNote.size() <= 2000
+            && request.resource.data.updatedAt is timestamp)
+          || (resource.data.requesterUid == request.auth.uid
+            && resource.data.status in [
+              'submitted', 'underDiscussion', 'awaitingCustomer', 'quoteSent', 'awaitingPayment'
+            ]
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.updatedAt is timestamp)
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if isCommissionParticipant(requestId);
+        allow create: if isCommissionParticipant(requestId)
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.createdAt is timestamp
+          && (
+            (request.resource.data.type == 'text'
+              && request.resource.data.keys().hasOnly([
+                'senderUid', 'type', 'text', 'attachmentPaths', 'createdAt'
+              ])
+              && request.resource.data.keys().hasAll(['senderUid', 'type', 'text', 'createdAt'])
+              && request.resource.data.text is string
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 5000
+              && (!request.resource.data.keys().hasAny(['attachmentPaths'])
+                || (request.resource.data.attachmentPaths is list
+                  && request.resource.data.attachmentPaths.size() <= 10)))
+            || (request.resource.data.type == 'quote'
+              && isCommissionCreator(requestId)
+              && get(commissionRequestPath(requestId)).data.status
+                in ['submitted', 'underDiscussion', 'awaitingCustomer']
+              && request.resource.data.keys().hasOnly([
+                'senderUid', 'type', 'quote', 'createdAt'
+              ])
+              && request.resource.data.keys().hasAll(['senderUid', 'type', 'quote', 'createdAt'])
+              && validCommissionQuote(request.resource.data.quote))
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    function validCommissionListing(data) {
+      return data.keys().hasOnly([
+          'creatorUid', 'creatorName', 'creatorUsername', 'title', 'description',
+          'coverImagePath', 'galleryImagePaths', 'category', 'tags', 'themes',
+          'styles', 'priceType', 'startingPrice', 'packages', 'turnaround',
+          'revisionPolicy', 'licensingTerms', 'additionalOptions', 'availability',
+          'status', 'formFields', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'creatorUid', 'creatorName', 'creatorUsername', 'title', 'description',
+          'coverImagePath', 'galleryImagePaths', 'category', 'tags', 'themes',
+          'styles', 'priceType', 'startingPrice', 'packages', 'turnaround',
+          'revisionPolicy', 'licensingTerms', 'additionalOptions', 'availability',
+          'status', 'formFields'
+        ])
+        && data.creatorUid is string
+        && data.creatorName is string && data.creatorName.size() <= 50
+        && data.creatorUsername is string && data.creatorUsername.size() <= 20
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 5000
+        && (data.coverImagePath == null || (data.coverImagePath is string && data.coverImagePath.size() <= 2048))
+        && data.galleryImagePaths is list && data.galleryImagePaths.size() <= 20
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 60
+        && data.tags is list && data.tags.size() <= 20
+        && data.themes is list && data.themes.size() <= 20
+        && data.styles is list && data.styles.size() <= 20
+        && data.priceType in ['starting', 'fixed', 'customQuote']
+        && (data.startingPrice == null || (data.startingPrice is number && data.startingPrice >= 0))
+        && data.packages is list && data.packages.size() <= 10
+        && data.turnaround is string && data.turnaround.size() <= 100
+        && data.revisionPolicy is string && data.revisionPolicy.size() <= 1000
+        && data.licensingTerms is string && data.licensingTerms.size() <= 2000
+        && data.additionalOptions is list && data.additionalOptions.size() <= 20
+        && data.availability in ['open', 'paused', 'closed']
+        && data.status in ['draft', 'published', 'paused', 'unpublished']
+        && data.formFields is list && data.formFields.size() <= 20
+        && (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp)
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
     }
   }
 }

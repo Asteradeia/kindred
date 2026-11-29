@@ -207,7 +207,7 @@ export default function Navbar() {
             Explore
           </Link>
 
-          <Link href="/discover" className="transition hover:text-[#75558c]">
+          <Link href="/discover#creators" className="transition hover:text-[#75558c]">
             Creators
           </Link>
 
@@ -219,7 +219,7 @@ export default function Navbar() {
             Community
           </Link>
 
-          <Link href="/archive" className="transition hover:text-[#75558c]">
+          <Link href="/marketplace" className="transition hover:text-[#75558c]">
             Marketplace
           </Link>
         </div>
@@ -282,10 +282,10 @@ export default function Navbar() {
                       <nav aria-label="Mobile navigation" className="space-y-1">
                         {[
                           ["Explore", "/discover"],
-                          ["Creators", "/discover"],
+                          ["Creators", "/discover#creators"],
                           ["Commissions", "/commissions"],
                           ["Community", "/home"],
-                          ["Marketplace", "/archive"],
+                          ["Marketplace", "/marketplace"],
                         ].map(([label, href]) => (
                           <Link
                             key={label}
@@ -458,11 +458,11 @@ export default function Navbar() {
                       </p>
 
                       <Link
-                        href="/engagement"
+                        href="/notifications"
                         onClick={() => setIsProfileMenuOpen(false)}
                         className="block rounded-xl px-3 py-2 text-sm text-[#62596b] hover:bg-[#f3eef6]"
                       >
-                        Post engagement
+                        Activity & notifications
                       </Link>
 
                       <Link
@@ -481,7 +481,7 @@ export default function Navbar() {
                       </p>
 
                       <Link
-                        href="/creator-dashboard"
+                        href="/dashboard"
                         onClick={() => setIsProfileMenuOpen(false)}
                         className="block rounded-xl px-3 py-2 text-sm text-[#62596b] hover:bg-[#f3eef6]"
                       >
@@ -489,7 +489,7 @@ export default function Navbar() {
                       </Link>
 
                       <Link
-                        href="/my-listings"
+                        href="/dashboard/products"
                         onClick={() => setIsProfileMenuOpen(false)}
                         className="block rounded-xl px-3 py-2 text-sm text-[#62596b] hover:bg-[#f3eef6]"
                       >

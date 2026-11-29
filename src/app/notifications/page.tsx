@@ -11,10 +11,12 @@ import {
   type NotificationType,
 } from "@/app/lib/notifications";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import { useAuth } from "@/app/data/AuthContext";
 
 const filters = ["All", "Unread", "Likes", "Comments", "Follows", "Commissions"];
 
 export default function NotificationsPage() {
+  const { profile } = useAuth();
   const [notifications, setNotifications] = useState<KindredNotification[]>([]);
   const [activeFilter, setActiveFilter] = useState("All");
 
@@ -85,13 +87,13 @@ useEffect(() => {
         </div>
 
         <div>
-          <p className="font-medium">Kellie</p>
-          <p className="text-xs text-[#827a89]">@yourusername</p>
+          <p className="font-medium">{profile?.displayName ?? "Your profile"}</p>
+          <p className="text-xs text-[#827a89]">{profile ? `@${profile.username}` : "Complete your profile"}</p>
         </div>
       </div>
 
       <Link
-        href="/profile"
+        href={profile?.profileComplete ? `/u/${encodeURIComponent(profile.username)}` : "/account/setup"}
         className="mt-4 block rounded-full border border-[#e9e3eb] py-2 text-center text-sm text-[#75558c] hover:bg-[#eee8f2]"
       >
         View profile
@@ -103,10 +105,10 @@ useEffect(() => {
         ["⌂", "Home", "/home"],
         ["✧", "Discover", "/discover"],
         ["⌕", "Search", "/search"],
-        ["▤", "Archive", "/archive"],
+        ["▤", "Marketplace", "/marketplace"],
         ["✎", "Commissions", "/commissions"],
-        ["♡", "Requests", "/requests"],
-        ["♧", "Projects", "/projects"],
+        ["♡", "Follow requests", "/dashboard/followers"],
+        ["♧", "Projects", "/dashboard/projects"],
         ["▣", "Bookmarks", "/bookmarks"],
         ["♧", "Notifications", "/notifications"],
       ].map(([icon, label, href]) => (
@@ -166,7 +168,7 @@ useEffect(() => {
 
             <div>
               <p className="font-serif text-xl text-[#59406f]">
-                You're all caught up on your creative community.
+                You&apos;re all caught up on your creative community.
               </p>
 
               <p className="mt-1 text-sm text-[#827a89]">

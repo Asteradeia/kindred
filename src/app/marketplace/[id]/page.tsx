@@ -27,7 +27,7 @@ export default async function ProductDetailPage({
     <main className="min-h-screen bg-[#faf8f5] text-[#46394f]">
       <div className="mx-auto max-w-6xl px-6 py-10">
         <Link
-          href="/archive"
+          href="/marketplace"
           className="text-sm text-[#9277a8] transition hover:text-[#59406f]"
         >
           ← Back to marketplace

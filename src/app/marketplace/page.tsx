@@ -15,7 +15,7 @@ type SortOption =
 
 function ProductCard({ product }: { product: MarketplaceProduct }) {
   const [imageIndex, setImageIndex] = useState(0);
-  const detailHref = `/archive/${product.id}`;
+  const detailHref = `/marketplace/${product.id}`;
   const hasMultipleImages = product.images.length > 1;
 
   const moveImage = (offset: number) => {
@@ -158,7 +158,7 @@ function ProductCard({ product }: { product: MarketplaceProduct }) {
   );
 }
 
-export default function ArchivePage() {
+export default function MarketplacePage() {
  const [search, setSearch] = useState("");
 const [selectedType, setSelectedType] = useState("All");
 const [selectedCategory, setSelectedCategory] = useState("All");

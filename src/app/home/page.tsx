@@ -29,6 +29,7 @@ import {
 } from "@/app/lib/comments";
 import { sharePost } from "@/app/lib/shares";
 import type { KindredComment } from "@/app/lib/comments";
+import SecureStorageImage from "@/components/SecureStorageImage";
 import {
   getFollowedCreators,
   toggleFollow as toggleCreatorFollow,
@@ -37,7 +38,6 @@ import {
 import { useAuth } from "@/app/data/AuthContext";
 import {
   deleteObject,
-  getDownloadURL,
   ref,
   uploadString,
 } from "firebase/storage";
@@ -170,7 +170,7 @@ async function publishPost() {
         imagePreview,
         "data_url",
       );
-      image = await getDownloadURL(uploadedImage.ref);
+      image = uploadedImage.ref.fullPath;
     }
 
     await addPost({
@@ -305,7 +305,7 @@ function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
           editImagePreview,
           "data_url",
         );
-        image = await getDownloadURL(uploadedImage.ref);
+        image = uploadedImage.ref.fullPath;
       } else if (!editImagePreview) {
         image = undefined;
       }
@@ -467,7 +467,7 @@ function toggleFollow(username: string) {
                 href={
                   profile?.profileComplete
                     ? `/u/${encodeURIComponent(profile.username)}`
-                    : "/profile"
+                    : "/account/setup"
                 }
                 className="mt-4 block rounded-full border border-[#e9e3eb] py-2 text-center text-sm text-[#75558c] hover:bg-[#eee8f2]"
               >
@@ -479,12 +479,10 @@ function toggleFollow(username: string) {
 <nav className="space-y-1">
   {[
     ["⌂", "Home", "/home"],
-    ["✧", "Discover", "/discover"],
-    ["⌕", "Search", "/search"],
-    ["▤", "Archive", "/archive"],
+    ["▤", "Marketplace", "/marketplace"],
     ["✎", "Commissions", "/commissions"],
-    ["♡", "Requests", "/requests"],
-    ["♧", "Projects", "/projects"],
+    ["♡", "Follow requests", "/dashboard/followers"],
+    ["♧", "Projects", "/dashboard/projects"],
     ["▣", "Bookmarks", "/bookmarks"],
     ["♧", "Notifications", "/notifications"],
   ].map(([icon, label, href]) => (
@@ -781,7 +779,7 @@ function toggleFollow(username: string) {
 
                 {post.image && (
                   <div className="mb-4 overflow-hidden rounded-xl">
-                    <img
+                    <SecureStorageImage
                       src={post.image}
                       alt="Post attachment"
                       className="w-full object-cover"
@@ -959,7 +957,7 @@ function toggleFollow(username: string) {
                   ["#indiedev", "Game development"],
                   ["#handmade", "Made by hand"],
                 ].map(([tag, description]) => (
-                  <Link href="/discover" key={tag} className="block">
+                  <Link href={`/tags/${encodeURIComponent(tag)}`} key={tag} className="block">
                     <p className="text-sm font-medium text-[#75558c]">{tag}</p>
                     <p className="mt-0.5 text-xs text-[#827a89]">{description}</p>
                   </Link>

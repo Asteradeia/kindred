@@ -8,6 +8,7 @@ import {
   type KindredPost,
 } from "@/app/lib/bookmarks";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import SecureStorageImage from "@/components/SecureStorageImage";
 
 export default function BookmarksPage() {
   const [savedPosts, setSavedPosts] = useState<KindredPost[]>([]);
@@ -139,7 +140,7 @@ export default function BookmarksPage() {
 
                 {/* Image */}
                 {post.image && (
-                  <img
+                  <SecureStorageImage
                     src={post.image}
                     alt=""
                     className="max-h-[450px] w-full object-contain bg-[#faf8f5]"

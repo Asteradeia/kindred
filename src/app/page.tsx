@@ -53,7 +53,7 @@ useEffect(() => {
               <a href="#discover" className="rounded-full bg-[#75558c] px-7 py-3.5 text-sm font-medium text-white transition hover:bg-[#59406f]">
                 Explore Kindred →
               </a>
-              <a href="/signup" className="rounded-full border border-[#dcd2e2] bg-white px-7 py-3.5 text-sm font-medium transition hover:bg-[#eee8f2]">
+              <a href="/register" className="rounded-full border border-[#dcd2e2] bg-white px-7 py-3.5 text-sm font-medium transition hover:bg-[#eee8f2]">
                 Join the community
               </a>
             </div>
@@ -231,7 +231,7 @@ useEffect(() => {
           <p className="mx-auto mt-5 max-w-xl leading-7 text-white/80">
             Whether you make art, write stories, build games, craft or simply love discovering creative work — there&apos;s a place for you here.
           </p>
-          <a href="/signup" className="mt-8 inline-block rounded-full bg-[#faf8f5] px-8 py-3.5 text-sm font-medium text-[#59406f] transition hover:bg-white">
+          <a href="/register" className="mt-8 inline-block rounded-full bg-[#faf8f5] px-8 py-3.5 text-sm font-medium text-[#59406f] transition hover:bg-white">
             Find your place in Kindred
           </a>
         </div>

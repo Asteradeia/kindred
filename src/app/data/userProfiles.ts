@@ -93,8 +93,16 @@ function isCreativeInterest(value: unknown): value is CreativeInterest {
 function validateProfileImageUrl(
   label: string,
   value: string | null | undefined,
+  uid: string,
 ): void {
   if (value == null) return;
+
+  if (/^users\/[A-Za-z0-9_-]+\/profile\/[A-Za-z0-9._-]+$/.test(value)) {
+    if (!value.startsWith(`users/${uid}/profile/`)) {
+      throw new Error(`${label} must belong to the signed-in profile.`);
+    }
+    return;
+  }
 
   let isHttpsUrl = false;
   try {
@@ -326,8 +334,8 @@ export async function saveUserProfile(
   if (about.length > 200) {
     throw new Error("Your biography must be 200 characters or fewer.");
   }
-  validateProfileImageUrl("Profile picture", input.avatarUrl);
-  validateProfileImageUrl("Banner", input.bannerUrl);
+  validateProfileImageUrl("Profile picture", input.avatarUrl, uid);
+  validateProfileImageUrl("Banner", input.bannerUrl, uid);
   if (RESERVED_USERNAMES.has(usernameNormalized)) {
     throw new UsernameTakenError();
   }

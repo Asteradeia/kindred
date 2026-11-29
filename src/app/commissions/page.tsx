@@ -2,7 +2,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { getPublishedCommissionListings, type CommissionListing } from "@/app/data/commissionData";
 
 const commissions = [
   {
@@ -105,13 +106,72 @@ const commissions = [
 
 const categories = ["All", "Illustration", "Writing", "Handmade", "Games & Digital"];
 
+type CommissionCard = {
+  id: string | number;
+  creator: string;
+  username: string;
+  avatar: string;
+  avatarColor: string;
+  title: string;
+  description: string;
+  category: string;
+  price: number;
+  turnaround: string;
+  slots: number;
+  artColor: string;
+  symbol: string;
+  featured: boolean;
+};
+
+function toCommissionCard(listing: CommissionListing): CommissionCard {
+  const colourByCategory: Record<string, string> = {
+    Illustration: "#e9e1f0", Writing: "#f2e1e2", Handmade: "#e9eee4",
+    "Games & Digital": "#e2e7f1", Design: "#e4e6f1",
+  };
+  const symbolByCategory: Record<string, string> = {
+    Illustration: "✿", Writing: "☾", Handmade: "♡", "Games & Digital": "✧", Design: "✷",
+  };
+  return {
+    id: listing.id,
+    creator: listing.creatorName,
+    username: `@${listing.creatorUsername}`,
+    avatar: listing.creatorName.slice(0, 1).toUpperCase() || "C",
+    avatarColor: colourByCategory[listing.category] ?? "#eee8f2",
+    title: listing.title,
+    description: listing.description,
+    category: listing.category,
+    price: listing.startingPrice ?? 0,
+    turnaround: listing.turnaround,
+    slots: listing.availability === "open" ? 1 : 0,
+    artColor: colourByCategory[listing.category] ?? "#eee8f2",
+    symbol: symbolByCategory[listing.category] ?? "✦",
+    featured: false,
+  };
+}
+
 export default function CommissionsPage() {
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("All");
   const [openOnly, setOpenOnly] = useState(false);
   const [sortBy, setSortBy] = useState("featured");
+  const [creatorListings, setCreatorListings] = useState<CommissionListing[]>([]);
+  const [listingLoadError, setListingLoadError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getPublishedCommissionListings()
+      .then((listings) => { if (active) setCreatorListings(listings); })
+      .catch((error: unknown) => {
+        console.error("Failed to load published commission listings", error);
+        if (active) setListingLoadError(true);
+      });
+    return () => { active = false; };
+  }, []);
+  const visibleCommissions = useMemo<CommissionCard[]>(() => [
+    ...commissions,
+    ...creatorListings.map(toCommissionCard),
+  ], [creatorListings]);
   const filteredCommissions = useMemo(() => {
-    let results = commissions.filter((commission) => {
+    let results = visibleCommissions.filter((commission) => {
       const matchesCategory =
         activeCategory === "All" || commission.category === activeCategory;
 
@@ -136,7 +196,7 @@ export default function CommissionsPage() {
     }
 
     return results;
-  }, [search, activeCategory, openOnly, sortBy]);
+  }, [search, activeCategory, openOnly, sortBy, visibleCommissions]);
 
   return (
     <main className="min-h-screen bg-[#faf8f5] text-[#30283a]">
@@ -202,6 +262,8 @@ export default function CommissionsPage() {
               {filteredCommissions.length} listings found
             </span>
           </div>
+
+          {listingLoadError && <p role="status" className="mb-4 rounded-2xl bg-[#eee8f2] p-4 text-sm text-[#59406f]">Some creator listings could not load. Showing available listings and examples.</p>}
 
           {/* Search */}
           <div className="mb-5">
@@ -362,7 +424,7 @@ export default function CommissionsPage() {
             </p>
           </div>
           <a
-            href="/profile"
+            href="/account/setup"
             className="mt-6 inline-block whitespace-nowrap rounded-full bg-[#6c8468] px-7 py-3 text-sm font-medium text-white transition hover:bg-[#587255] md:mt-0"
           >
             Become a creator →

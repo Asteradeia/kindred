@@ -3,8 +3,14 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/app/data/AuthContext";
+import {
+  getCommissionListing,
+  submitCommissionRequest,
+  type CommissionFormField,
+  type CommissionListing,
+} from "@/app/data/commissionData";
 
 const listings = [
   {
@@ -135,12 +141,45 @@ function CommissionDetailContent() {
   const id = String(params.id);
   const { user, profile, profileLoading } = useAuth();
   const canRequestCommission = Boolean(user && profile?.profileComplete);
+  const [listingResult, setListingResult] = useState<{ id: string; listing: CommissionListing | null } | null>(null);
+  const isStaticListing = listings.some((item) => item.id === id);
+  const listingLoading = !isStaticListing && listingResult?.id !== id;
+  const savedListing = listingResult?.id === id ? listingResult.listing : null;
+  useEffect(() => {
+    if (listings.some((item) => item.id === id)) return;
+    let active = true;
+    getCommissionListing(id)
+      .then((listing) => {
+        if (active) setListingResult({ id, listing: listing?.status === "published" ? listing : null });
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to load commission listing", { listingId: id, error });
+        if (active) setListingResult({ id, listing: null });
+      });
+    return () => { active = false; };
+  }, [id]);
 
-  const commission = listings.find((item) => item.id === id);
+  const staticListing = listings.find((item) => item.id === id);
+  const commission = staticListing ?? (savedListing ? {
+    id: savedListing.id,
+    creator: savedListing.creatorName,
+    username: `@${savedListing.creatorUsername}`,
+    avatar: savedListing.creatorName.slice(0, 1).toUpperCase() || "C",
+    title: savedListing.title,
+    description: savedListing.description,
+    category: savedListing.category,
+    price: savedListing.startingPrice ?? 0,
+    turnaround: savedListing.turnaround,
+    slots: savedListing.availability === "open" ? 1 : 0,
+    color: "#eee8f2",
+    terms: [savedListing.revisionPolicy, savedListing.licensingTerms].filter(Boolean),
+  } : null);
 
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [requestSent, setRequestSent] = useState(false);
-
+  const [customAnswers, setCustomAnswers] = useState<Record<string, unknown>>({});
+  const [requestSubmitting, setRequestSubmitting] = useState(false);
+  const [requestError, setRequestError] = useState("");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -149,6 +188,47 @@ function CommissionDetailContent() {
     deadline: "",
     references: "",
   });
+
+  function updateAnswer(fieldId: string, value: unknown) {
+    setCustomAnswers((current) => ({ ...current, [fieldId]: value }));
+  }
+
+  async function handleRequestSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setRequestSubmitting(true);
+    setRequestError("");
+    try {
+      if (!savedListing) {
+        throw new Error("This sample listing is not connected to request submission yet.");
+      }
+      if (savedListing.formFields.some((field) => field.type === "fileAttachment" && field.required)) {
+        throw new Error("This listing requires a file attachment, which is not available yet.");
+      }
+      const formAnswers = {
+        name: form.name,
+        email: form.email,
+        budget: form.budget,
+        deadline: form.deadline,
+        references: form.references,
+        ...customAnswers,
+      };
+      await submitCommissionRequest({
+        listingId: savedListing.id,
+        formAnswers,
+        initialMessage: form.description,
+      });
+      setRequestSent(true);
+    } catch (error) {
+      console.error("Failed to submit commission request", error);
+      setRequestError(error instanceof Error ? error.message : "Your request could not be submitted.");
+    } finally {
+      setRequestSubmitting(false);
+    }
+  }
+
+  if (!commission && listingLoading) {
+    return <main className="min-h-screen bg-[#faf8f5] px-6 py-24 text-center text-[#827a89]">Loading commission listing…</main>;
+  }
 
   if (!commission) {
     return (
@@ -217,9 +297,9 @@ function CommissionDetailContent() {
                   <p className="font-medium">{commission.creator}</p>
                   <p className="text-sm text-[#827a89]">{commission.username}</p>
                 </div>
-                <a href="/profile" className="ml-auto text-sm text-[#75558c] hover:underline">
+                <Link href={`/u/${encodeURIComponent(commission.username.replace(/^@/, "").toLowerCase())}`} className="ml-auto text-sm text-[#75558c] hover:underline">
                   View profile →
-                </a>
+                </Link>
               </div>
 
               <div className="mt-8">
@@ -321,7 +401,7 @@ function CommissionDetailContent() {
                 <span className="text-4xl text-[#75558c]">✧</span>
                 <h2 className="mt-4 font-serif text-3xl">Request prepared!</h2>
                 <p className="mt-3 text-[#827a89]">
-                  Your demo request has been submitted locally. We haven&apos;t connected requests to a database yet.
+                  Your request has been sent to the creator. It is not an order, and no payment has been taken.
                 </p>
                 <button
                   onClick={() => {
@@ -344,10 +424,7 @@ function CommissionDetailContent() {
                 </p>
 
                 <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setRequestSent(true);
-                  }}
+                  onSubmit={handleRequestSubmit}
                   className="mt-8 grid gap-5 md:grid-cols-2"
                 >
                   <div>
@@ -416,12 +493,20 @@ function CommissionDetailContent() {
                     />
                   </div>
 
+                  {savedListing?.formFields.map((field) => (
+                    <CommissionRequestField
+                      key={field.id}
+                      field={field}
+                      value={customAnswers[field.id]}
+                      onChange={(value) => updateAnswer(field.id, value)}
+                    />
+                  ))}
+
+                  {requestError && <p role="alert" className="md:col-span-2 rounded-xl bg-red-50 p-3 text-sm text-red-700">{requestError}</p>}
+
                   <div className="md:col-span-2">
-                    <button
-                      type="submit"
-                      className="rounded-full bg-[#75558c] px-8 py-3.5 text-sm font-medium text-white transition hover:bg-[#59406f]"
-                    >
-                      Submit commission request →
+                    <button type="submit" disabled={requestSubmitting} className="rounded-full bg-[#75558c] px-8 py-3.5 text-sm font-medium text-white transition hover:bg-[#59406f] disabled:opacity-50">
+                      {requestSubmitting ? "Sending request…" : "Submit commission request →"}
                     </button>
                   </div>
                 </form>
@@ -435,6 +520,47 @@ function CommissionDetailContent() {
         </footer>
       </div>
     </main>
+  );
+}
+
+function CommissionRequestField({
+  field,
+  value,
+  onChange,
+}: {
+  field: CommissionFormField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const inputClass = "w-full rounded-xl border border-[#e9e3eb] bg-[#faf8f5] px-4 py-3 text-sm outline-none focus:border-[#b69ac8]";
+  const label = <label className="mb-2 block text-sm">{field.label}{field.required && <span aria-hidden="true"> *</span>}</label>;
+  const options = field.options ?? [];
+  const selectedValues = Array.isArray(value) ? value as string[] : [];
+
+  return (
+    <div className={field.type === "longText" || field.type === "multipleChoice" || field.type === "checkboxes" ? "md:col-span-2" : ""}>
+      {label}
+      {field.description && <p className="mb-2 text-xs text-[#827a89]">{field.description}</p>}
+      {field.type === "longText" ? (
+        <textarea required={field.required} rows={4} value={typeof value === "string" ? value : ""} onChange={(event) => onChange(event.target.value)} className={inputClass} />
+      ) : field.type === "dropdown" ? (
+        <select required={field.required} value={typeof value === "string" ? value : ""} onChange={(event) => onChange(event.target.value)} className={inputClass}>
+          <option value="">Select an option</option>{options.map((option) => <option key={option}>{option}</option>)}
+        </select>
+      ) : field.type === "singleChoice" ? (
+        <div className="space-y-2">{options.map((option) => <label key={option} className="flex items-center gap-2 text-sm"><input required={field.required && !value} type="radio" name={field.id} checked={value === option} onChange={() => onChange(option)} />{option}</label>)}</div>
+      ) : field.type === "multipleChoice" || field.type === "checkboxes" ? (
+        <div className="space-y-2">{options.map((option) => <label key={option} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedValues.includes(option)} onChange={(event) => onChange(event.target.checked ? [...selectedValues, option] : selectedValues.filter((item) => item !== option))} />{option}</label>)}</div>
+      ) : field.type === "yesNo" ? (
+        <select required={field.required} value={typeof value === "boolean" ? String(value) : ""} onChange={(event) => onChange(event.target.value === "" ? undefined : event.target.value === "true")} className={inputClass}>
+          <option value="">Choose yes or no</option><option value="true">Yes</option><option value="false">No</option>
+        </select>
+      ) : field.type === "fileAttachment" ? (
+        <p className="rounded-xl bg-[#faf8f5] p-3 text-xs text-[#827a89]">File uploads for commission requests are not available yet.</p>
+      ) : (
+        <input required={field.required} type={field.type === "number" ? "number" : field.type === "date" ? "date" : field.type === "url" ? "url" : "text"} value={typeof value === "string" || typeof value === "number" ? value : ""} onChange={(event) => onChange(field.type === "number" ? (event.target.value === "" ? "" : Number(event.target.value)) : event.target.value)} className={inputClass} />
+      )}
+    </div>
   );
 }
 

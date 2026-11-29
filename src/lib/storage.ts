@@ -1,5 +1,5 @@
 
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { ref, uploadBytes } from "firebase/storage";
 import { storage } from "@/lib/firebase";
 
 export async function uploadProfileImage(
@@ -24,5 +24,5 @@ export async function uploadProfileImage(
 
   await uploadBytes(imageRef, file);
 
-  return await getDownloadURL(imageRef);
+  return imageRef.fullPath;
 }

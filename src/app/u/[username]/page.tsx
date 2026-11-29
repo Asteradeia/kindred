@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { KindredPost } from "@/app/data/posts";
 import { getPosts, getPostsForCreator, subscribeToCreatorPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
 import {
@@ -12,6 +12,13 @@ import {
   subscribeToFollows,
 } from "@/app/lib/follows";
 import { getUserProfileByUsername } from "@/app/data/userProfiles";
+import SecureStorageImage from "@/components/SecureStorageImage";
+import {
+  addCreatorPortfolioItem,
+  deleteCreatorPortfolioItem,
+  getCreatorPortfolio,
+  type CreatorPortfolioItem,
+} from "@/app/data/portfolio";
 import {
   cancelFollowRequest,
   followCreator,
@@ -314,12 +321,88 @@ function CreatorProfileContent() {
 
   const [activeTab, setActiveTab] = useState("Posts");
   const [allPosts, setAllPosts] = useState<KindredPost[]>([]);
+  const [portfolioState, setPortfolioState] = useState<{
+    uid: string;
+    items: CreatorPortfolioItem[];
+  } | null>(null);
+  const portfolioItems = portfolioState && portfolioState.uid === creator?.uid
+    ? portfolioState.items
+    : [];
+  const [portfolioTitle, setPortfolioTitle] = useState("");
+  const [portfolioBusy, setPortfolioBusy] = useState(false);
+  const [portfolioError, setPortfolioError] = useState("");
+  const portfolioFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!creator?.uid || isPrivatePreview) return;
+    const creatorUid = creator.uid;
+    let cancelled = false;
+    void getCreatorPortfolio(creatorUid)
+      .then((items) => {
+        if (!cancelled) setPortfolioState({ uid: creatorUid, items });
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load creator portfolio:", error);
+        if (!cancelled) {
+          setPortfolioError("We couldn't load this portfolio. Please try again.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creator?.uid, isPrivatePreview]);
+
+  async function handleAddPortfolioItem(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!creator?.uid || !user?.uid || !isOwnProfile) return;
+    const creatorUid = creator.uid;
+    const file = portfolioFileRef.current?.files?.[0];
+    if (!file) {
+      setPortfolioError("Choose an image for this portfolio piece.");
+      return;
+    }
+
+    setPortfolioBusy(true);
+    setPortfolioError("");
+    try {
+      await addCreatorPortfolioItem(creatorUid, portfolioTitle, file);
+      setPortfolioState({
+        uid: creatorUid,
+        items: await getCreatorPortfolio(creatorUid),
+      });
+      setPortfolioTitle("");
+      if (portfolioFileRef.current) portfolioFileRef.current.value = "";
+    } catch (error: unknown) {
+      console.error("Could not add portfolio item:", error);
+      setPortfolioError(error instanceof Error ? error.message : "We couldn't add this portfolio piece.");
+    } finally {
+      setPortfolioBusy(false);
+    }
+  }
+
+  async function handleDeletePortfolioItem(item: CreatorPortfolioItem) {
+    if (!creator?.uid || !isOwnProfile) return;
+    const creatorUid = creator.uid;
+    setPortfolioBusy(true);
+    setPortfolioError("");
+    try {
+      await deleteCreatorPortfolioItem(creatorUid, item);
+      setPortfolioState((current) => current && current.uid === creatorUid
+        ? { ...current, items: current.items.filter((existing) => existing.id !== item.id) }
+        : current);
+    } catch (error: unknown) {
+      console.error("Could not remove portfolio item:", error);
+      setPortfolioError("We couldn't remove this portfolio piece. Please try again.");
+    } finally {
+      setPortfolioBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!creator || isPrivatePreview) return;
 
     const refreshPosts = () => {
-      const loadPosts = creator.uid && creator.profileVisibility === "private"
+      const loadPosts = creator.uid
         ? getPostsForCreator(creator.uid)
         : getPosts().then((posts) => posts.filter((post) =>
             post.username?.trim().toLowerCase() === username.trim().toLowerCase(),
@@ -332,7 +415,7 @@ function CreatorProfileContent() {
     };
     queueMicrotask(refreshPosts);
 
-    const unsubscribe = creator.uid && creator.profileVisibility === "private"
+    const unsubscribe = creator.uid
       ? subscribeToCreatorPosts(creator.uid, refreshPosts)
       : subscribeToPosts(refreshPosts);
     return unsubscribe;
@@ -392,12 +475,16 @@ function CreatorProfileContent() {
         <section
           style={{
             backgroundColor: creator.color,
-            backgroundImage: creator.bannerUrl ? `url("${creator.bannerUrl}")` : undefined,
-            backgroundSize: creator.bannerUrl ? "cover" : undefined,
-            backgroundPosition: creator.bannerUrl ? "center" : undefined,
           }}
           className="relative h-64 overflow-hidden rounded-[2rem] md:h-80"
         >
+          {creator.bannerUrl && (
+            <SecureStorageImage
+              src={creator.bannerUrl}
+              alt={`${creator.name} banner`}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
           <div className="absolute left-12 top-12 text-5xl text-[#a98ebc]">✳</div>
           <div className="absolute right-20 top-16 text-5xl text-[#b69ac8]">✿</div>
           <div className="absolute bottom-8 right-12 font-serif text-xl italic text-[#9277a8] md:text-3xl">
@@ -412,12 +499,16 @@ function CreatorProfileContent() {
             aria-label={`${creator.name} profile picture`}
             style={{
               backgroundColor: creator.color,
-              backgroundImage: creator.avatarUrl ? `url("${creator.avatarUrl}")` : undefined,
-              backgroundSize: creator.avatarUrl ? "cover" : undefined,
-              backgroundPosition: creator.avatarUrl ? "center" : undefined,
             }}
-            className="-mt-16 flex h-32 w-32 items-center justify-center rounded-full border-8 border-[#faf8f5] font-serif text-5xl text-[#75558c] md:h-40 md:w-40"
+            className="relative -mt-16 flex h-32 w-32 items-center justify-center overflow-hidden rounded-full border-8 border-[#faf8f5] font-serif text-5xl text-[#75558c] md:h-40 md:w-40"
           >
+            {creator.avatarUrl && (
+              <SecureStorageImage
+                src={creator.avatarUrl}
+                alt={`${creator.name} profile picture`}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            )}
             {creator.avatarUrl ? null : creator.avatar}
           </div>
 
@@ -454,12 +545,12 @@ function CreatorProfileContent() {
                 </button>
               )}
 
-              <button
-                onClick={() => alert("Messaging will be implemented in a later stage!")}
+              <Link
+                href={`/messages?to=${encodeURIComponent(creator.uid ?? creator.username)}`}
                 className="rounded-full border border-[#dcd2e2] bg-white px-7 py-3 text-sm text-[#75558c] hover:bg-[#eee8f2]"
               >
                 Message
-              </button>
+              </Link>
             </div>
           </div>
           {followError && (
@@ -605,21 +696,88 @@ Follow this creator to request access to their private profile.
           {activeTab === "Portfolio" && (
             <div>
               <h2 className="mb-6 font-serif text-3xl">Selected work</h2>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {creator.portfolio.map((item, index) => (
-                  <div
-                    key={item}
-                    style={{ backgroundColor: creator.color }}
-                    className="flex min-h-56 items-center justify-center rounded-3xl p-6 text-center"
+              {isOwnProfile && (
+                <form
+                  onSubmit={(event) => void handleAddPortfolioItem(event)}
+                  className="mb-6 grid gap-3 rounded-3xl border border-[#e9e3eb] bg-white p-5 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                >
+                  <label className="text-sm text-[#62596b]">
+                    Piece title
+                    <input
+                      value={portfolioTitle}
+                      onChange={(event) => setPortfolioTitle(event.target.value)}
+                      maxLength={80}
+                      required
+                      className="mt-2 w-full rounded-xl border border-[#e9e3eb] bg-[#faf8f5] px-3 py-2"
+                      placeholder="Name your work"
+                    />
+                  </label>
+                  <label className="text-sm text-[#62596b]">
+                    Image
+                    <input
+                      ref={portfolioFileRef}
+                      type="file"
+                      accept="image/*"
+                      required
+                      className="mt-2 block w-full text-xs"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={portfolioBusy}
+                    className="rounded-full bg-[#75558c] px-5 py-2 text-sm text-white disabled:opacity-60"
                   >
-                    <div>
-                      <span className="text-4xl text-[#9277a8]">✧</span>
-                      <p className="mt-4 font-serif text-xl">{item}</p>
-                      <p className="mt-2 text-sm text-[#827a89]">Portfolio piece {index + 1}</p>
+                    {portfolioBusy ? "Saving…" : "Add piece"}
+                  </button>
+                </form>
+              )}
+              {portfolioError && <p role="alert" className="mb-4 text-sm text-red-700">{portfolioError}</p>}
+              {portfolioItems.length > 0 ? (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {portfolioItems.map((item) => (
+                    <article key={item.id} className="overflow-hidden rounded-3xl border border-[#e9e3eb] bg-white">
+                      <SecureStorageImage
+                        src={item.imagePath}
+                        alt={item.title}
+                        className="h-56 w-full object-cover"
+                      />
+                      <div className="flex items-center justify-between gap-3 p-4">
+                        <h3 className="font-serif text-lg">{item.title}</h3>
+                        {isOwnProfile && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeletePortfolioItem(item)}
+                            disabled={portfolioBusy}
+                            className="text-xs text-[#827a89] underline disabled:opacity-60"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : creator.uid ? (
+                <div className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]">
+                  {isOwnProfile ? "Add a piece to start your portfolio." : "No portfolio pieces yet."}
+                </div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {creator.portfolio.map((item, index) => (
+                    <div
+                      key={item}
+                      style={{ backgroundColor: creator.color }}
+                      className="flex min-h-56 items-center justify-center rounded-3xl p-6 text-center"
+                    >
+                      <div>
+                        <span className="text-4xl text-[#9277a8]">✧</span>
+                        <p className="mt-4 font-serif text-xl">{item}</p>
+                        <p className="mt-2 text-sm text-[#827a89]">Portfolio piece {index + 1}</p>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

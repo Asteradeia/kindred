@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { KindredPost } from "@/app/data/posts";
 import { getPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
+import SecureStorageImage from "@/components/SecureStorageImage";
 
 function TagPageContent() {
   const params = useParams<{ tag: string }>();
@@ -79,7 +80,7 @@ function TagPageContent() {
 
                 {post.image && (
                   <div className="mt-4 overflow-hidden rounded-2xl">
-                    <img
+                    <SecureStorageImage
                       src={post.image}
                       alt="Post attachment"
                       className="max-h-[500px] w-full object-contain"

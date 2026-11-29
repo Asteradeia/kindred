@@ -16,6 +16,7 @@ import { sharePost } from "@/app/lib/shares";
 import { addComment, getCommentsForPost, subscribeToPostComments } from "@/app/lib/comments";
 import type { KindredComment } from "@/app/lib/comments";
 import { useAuth } from "@/app/data/AuthContext";
+import SecureStorageImage from "@/components/SecureStorageImage";
 export default function PostPage() {
   return (
     <Suspense
@@ -164,8 +165,7 @@ function PostPageContent() {
           </p>
 
           {post.image && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <SecureStorageImage
               src={post.image}
               alt="Post image"
               className="mt-5 w-full rounded-xl object-cover"

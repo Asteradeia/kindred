@@ -7,6 +7,12 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  async redirects() {
+    return [
+      { source: "/archive", destination: "/marketplace", permanent: true },
+      { source: "/archive/:id", destination: "/marketplace/:id", permanent: true },
+    ];
+  },
   turbopack: {
     root: process.cwd(),
     rules: {

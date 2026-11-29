@@ -52,7 +52,7 @@ export default function PostCard({ post }: { post: KindredPost }) {
         <div className="mt-4 flex flex-wrap gap-2">
           {post.tags.map((tag) => (
             <a
-              href={`/discover?tag=${encodeURIComponent(tag)}`}
+              href={`/tags/${encodeURIComponent(tag)}`}
               key={tag}
               className="text-sm text-[#75558c] hover:underline"
             >

@@ -15,7 +15,7 @@ export default function BasketPage() {
     <main className="min-h-screen bg-[#faf8f5] text-[#46394f]">
       <div className="mx-auto max-w-5xl px-6 py-12">
         <Link
-          href="/archive"
+          href="/marketplace"
           className="text-sm text-[#9277a8] transition hover:text-[#59406f]"
         >
           ← Continue shopping
@@ -36,11 +36,11 @@ export default function BasketPage() {
             </h2>
 
             <p className="mt-3 text-sm text-[#827a89]">
-              You haven't found anything to take home just yet.
+              You haven&apos;t found anything to take home just yet.
             </p>
 
             <Link
-              href="/archive"
+              href="/marketplace"
               className="mt-6 inline-block rounded-full bg-[#75558c] px-6 py-3 text-sm text-white transition hover:bg-[#59406f]"
             >
               Explore marketplace
