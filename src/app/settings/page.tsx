@@ -375,8 +375,8 @@ function SettingsForm() {
 
               <div className="border-t border-[#eee8f0] pt-5">
                 <h3 className="font-medium">Profile visibility</h3>
-                <p className="mt-1 text-sm text-[#827a89]">
-                  Private profiles are hidden from public profile links in Kindred.
+                <p className="mt-1 text-sm leading-6 text-[#827a89]">
+                  Public is the default, and follows happen immediately. When your profile is private, new followers must be approved in your creator workspace.
                 </p>
                 <label className="mt-3 flex items-center gap-3 text-sm">
                   <input
@@ -387,7 +387,7 @@ function SettingsForm() {
                     }
                     className="h-4 w-4 accent-[#75558c]"
                   />
-                  Make my profile private
+                  Require approval for new followers (private profile)
                 </label>
               </div>
 

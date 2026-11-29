@@ -87,6 +87,20 @@ export async function getPendingFollowRequests(
   }));
 }
 
+export async function getFollowers(
+  creatorUid: string,
+): Promise<PendingFollowRequest[]> {
+  const followers = query(
+    collection(db, "users", creatorUid, "followers"),
+    where("status", "==", "following"),
+  );
+  const snapshot = await getDocs(followers);
+  return snapshot.docs.map((follower) => ({
+    followerUid: follower.id,
+    createdAt: (follower.data().createdAt as Timestamp | undefined) ?? null,
+  }));
+}
+
 export async function acceptFollowRequest(
   creatorUid: string,
   followerUid: string,

@@ -32,6 +32,11 @@ service cloud.firestore {
         && get(followPath).data.status == 'following';
     }
 
+    function canReadCreatorContent(uid) {
+      return signedIn()
+        && (request.auth.uid == uid || acceptedFollower(uid));
+    }
+
     function validFollowRecord(followerUid) {
       return request.resource.data.keys().hasOnly([
           'followerUid',
@@ -274,7 +279,11 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow read: if true;
+      allow read: if resource.data.visibility == 'public'
+        || (resource.data.visibility == 'private'
+          && canReadCreatorContent(resource.data.authorUid))
+        || (!resource.data.keys().hasAny(['visibility'])
+          && (owns(resource.data.authorUid) || profileIsPublic(resource.data.authorUid)));
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'authorUid',
@@ -288,9 +297,13 @@ service cloud.firestore {
           'time',
           'likes',
           'comments',
+          'visibility',
           'createdAt'
         ])
         && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.visibility in ['public', 'private']
+        && ((request.resource.data.visibility == 'public' && profileIsPublic(request.auth.uid))
+          || (request.resource.data.visibility == 'private' && profileIsPrivate(request.auth.uid)))
         && profileMatchesAuthor(request.auth.uid, request.resource.data)
         && request.resource.data.content is string
         && request.resource.data.content.size() <= 5000
@@ -305,17 +318,29 @@ service cloud.firestore {
           'content',
           'tags',
           'image',
+          'visibility',
           'updatedAt'
         ])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['visibility'])
+          || request.resource.data.visibility == 'private'
+          || (request.resource.data.visibility == 'public' && profileIsPublic(request.auth.uid)))
         && profileMatchesAuthor(request.auth.uid, request.resource.data);
       allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
     }
 
     match /comments/{commentId} {
-      allow read: if true;
+      allow read: if resource.data.visibility == 'public'
+        || (resource.data.visibility == 'private'
+          && canReadCreatorContent(resource.data.postAuthorUid))
+        || (!resource.data.keys().hasAny(['visibility'])
+          && exists(/databases/$(database)/documents/posts/$(resource.data.postId))
+          && (owns(get(/databases/$(database)/documents/posts/$(resource.data.postId)).data.authorUid)
+            || profileIsPublic(get(/databases/$(database)/documents/posts/$(resource.data.postId)).data.authorUid)));
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly([
           'postId',
+          'postAuthorUid',
+          'visibility',
           'authorUid',
           'username',
           'displayName',
@@ -325,19 +350,28 @@ service cloud.firestore {
         ])
         && request.resource.data.authorUid == request.auth.uid
         && request.resource.data.postId is string
+        && exists(/databases/$(database)/documents/posts/$(request.resource.data.postId))
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.authorUid
+          == request.resource.data.postAuthorUid
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.visibility
+          == request.resource.data.visibility
         && request.resource.data.content is string
         && request.resource.data.content.size() > 0
         && request.resource.data.content.size() <= 2000
         && profileMatchesCommentAuthor(request.auth.uid, request.resource.data);
-      allow update: if signedIn()
-        && resource.data.authorUid == request.auth.uid
-        && request.resource.data.authorUid == resource.data.authorUid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'content'
-        ])
-        && request.resource.data.content is string
-        && request.resource.data.content.size() > 0
-        && request.resource.data.content.size() <= 2000;
+      allow update: if signedIn() && (
+        (resource.data.authorUid == request.auth.uid
+          && request.resource.data.authorUid == resource.data.authorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content'])
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0
+          && request.resource.data.content.size() <= 2000)
+        || (resource.data.postAuthorUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['visibility', 'postAuthorUid'])
+          && request.resource.data.postAuthorUid == request.auth.uid
+          && request.resource.data.visibility in ['public', 'private'])
+      );
       allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
     }
   }

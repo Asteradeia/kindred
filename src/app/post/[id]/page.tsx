@@ -3,7 +3,7 @@
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { getPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
+import { getPostById, subscribeToPost } from "@/app/lib/sharedPosts";
 import type { KindredPost } from "@/app/data/posts";
 import Link from "next/link";
 import {
@@ -13,7 +13,7 @@ import {
 } from "@/app/lib/likes";
 import { getBookmarks, toggleBookmark } from "@/app/lib/bookmarks";
 import { sharePost } from "@/app/lib/shares";
-import { addComment, getComments, subscribeToComments } from "@/app/lib/comments";
+import { addComment, getCommentsForPost, subscribeToPostComments } from "@/app/lib/comments";
 import type { KindredComment } from "@/app/lib/comments";
 import { useAuth } from "@/app/data/AuthContext";
 export default function PostPage() {
@@ -45,17 +45,15 @@ function PostPageContent() {
 
   useEffect(() => {
     const refreshPost = () => {
-      void getPosts()
-        .then((posts) => {
-          setPost(posts.find((item) => String(item.id) === postId) ?? null);
-        })
+      void getPostById(postId)
+        .then(setPost)
         .catch((error: unknown) => {
           console.error("Could not load post:", error);
         });
     };
     queueMicrotask(refreshPost);
 
-    const unsubscribe = subscribeToPosts(refreshPost);
+    const unsubscribe = subscribeToPost(postId, refreshPost);
 
     return unsubscribe;
   }, [postId]);
@@ -66,10 +64,8 @@ function PostPageContent() {
     setBookmarked(
       getBookmarks().some((bookmarkedPost) => String(bookmarkedPost.id) === postId),
     );
-    void getComments()
-      .then((allComments) => {
-        setComments(allComments.filter((comment) => comment.postId === postId));
-      })
+    void getCommentsForPost(postId)
+      .then(setComments)
       .catch((error: unknown) => {
         console.error("Could not load post comments:", error);
       });
@@ -77,7 +73,7 @@ function PostPageContent() {
   queueMicrotask(refreshInteractions);
 
   const unsubscribeLikes = subscribeToLikes(refreshInteractions);
-  const unsubscribeComments = subscribeToComments(refreshInteractions);
+  const unsubscribeComments = subscribeToPostComments(postId, refreshInteractions);
 
   return () => {
     unsubscribeLikes();

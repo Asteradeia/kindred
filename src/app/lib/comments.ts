@@ -1,11 +1,13 @@
 import {
   addDoc,
   collection,
+  doc,
+  getDoc,
   getDocs,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
+  where,
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 
@@ -13,6 +15,7 @@ export type KindredComment = {
   id: string;
   postId: string;
   authorUid?: string;
+  postAuthorUid?: string;
   username: string;
   displayName: string;
   avatar: string;
@@ -35,6 +38,9 @@ function parseComment(
     ...(typeof data.authorUid === "string"
       ? { authorUid: data.authorUid }
       : {}),
+    ...(typeof data.postAuthorUid === "string"
+      ? { postAuthorUid: data.postAuthorUid }
+      : {}),
     username: typeof data.username === "string" ? data.username : "",
     displayName: typeof data.displayName === "string" ? data.displayName : "",
     avatar: typeof data.avatar === "string" ? data.avatar : "",
@@ -49,11 +55,11 @@ function parseComment(
 
 export async function getComments(): Promise<KindredComment[]> {
   const snapshot = await getDocs(
-    query(commentsCollection, orderBy("createdAt", "asc")),
+    query(commentsCollection, where("visibility", "==", "public")),
   );
   const remoteComments = snapshot.docs.map((comment) =>
     parseComment(comment.id, comment.data()),
-  );
+  ).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   try {
     const stored = localStorage.getItem(LEGACY_COMMENTS_KEY);
     if (!stored) return remoteComments;
@@ -91,7 +97,12 @@ export async function getComments(): Promise<KindredComment[]> {
 export async function getCommentsForPost(
   postId: string,
 ): Promise<KindredComment[]> {
-  return (await getComments()).filter((comment) => comment.postId === postId);
+  const snapshot = await getDocs(
+    query(commentsCollection, where("postId", "==", postId)),
+  );
+  return snapshot.docs
+    .map((comment) => parseComment(comment.id, comment.data()))
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
 export async function addComment(
@@ -108,8 +119,15 @@ export async function addComment(
     throw new Error("Comments must be between 1 and 2,000 characters.");
   }
 
+  const postSnapshot = await getDoc(doc(db, "posts", comment.postId));
+  if (!postSnapshot.exists()) throw new Error("This post is no longer available.");
+  const post = postSnapshot.data();
+  if (typeof post.authorUid !== "string") throw new Error("This post is unavailable.");
+
   await addDoc(commentsCollection, {
     postId: comment.postId,
+    postAuthorUid: post.authorUid,
+    visibility: post.visibility === "private" ? "private" : "public",
     authorUid: comment.authorUid,
     username: comment.username,
     displayName: comment.displayName,
@@ -126,10 +144,26 @@ export function subscribeToComments(
   if (typeof window === "undefined") return () => {};
 
   return onSnapshot(
-    commentsCollection,
+    query(commentsCollection, where("visibility", "==", "public")),
     callback,
     (error) => {
       console.error("Could not subscribe to comments:", error);
+      onError?.(error);
+    },
+  );
+}
+
+export function subscribeToPostComments(
+  postId: string,
+  callback: () => void,
+  onError?: (error: Error) => void,
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  return onSnapshot(
+    query(commentsCollection, where("postId", "==", postId)),
+    callback,
+    (error) => {
+      console.error("Could not subscribe to post comments:", error);
       onError?.(error);
     },
   );

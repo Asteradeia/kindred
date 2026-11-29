@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import type { KindredPost } from "@/app/data/posts";
-import { getPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
+import { getPosts, getPostsForCreator, subscribeToCreatorPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
 import {
   getFollowedCreators,
   toggleFollow,
@@ -206,11 +206,26 @@ function CreatorProfileContent() {
   }, [staticCreator, user?.uid, username]);
 
   const [followingLocal, setFollowingLocal] = useState(false);
-  const [followStatus, setFollowStatus] = useState<FollowStatus | "loading">("loading");
+  const [loadedFollowState, setLoadedFollowState] = useState<{
+    creatorUid: string;
+    followerUid: string;
+    status: FollowStatus;
+  } | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
-  const [followError, setFollowError] = useState("");
+  const [followErrorState, setFollowErrorState] = useState<{
+    creatorUid: string | null;
+    message: string;
+  } | null>(null);
   const followingCount = creator?.following ?? 0;
   const isOwnProfile = Boolean(creator?.uid && creator.uid === user?.uid);
+  const followStatus: FollowStatus | "loading" = creator?.uid && user?.uid && !isOwnProfile
+    ? loadedFollowState?.creatorUid === creator.uid && loadedFollowState.followerUid === user.uid
+      ? loadedFollowState.status
+      : "loading"
+    : "none";
+  const followError = followErrorState?.creatorUid === (creator?.uid ?? null)
+    ? followErrorState.message
+    : "";
   const isPrivatePreview = Boolean(
     creator?.uid &&
     creator.profileVisibility === "private" &&
@@ -222,50 +237,46 @@ function CreatorProfileContent() {
     : followingLocal;
 
   useEffect(() => {
+    if (!creator?.uid || !user?.uid || creator.uid === user.uid) return;
+
+    const creatorUid = creator.uid;
+    const followerUid = user.uid;
     let cancelled = false;
-    setFollowError("");
+    void readFollowStatus(creatorUid, followerUid)
+      .then((status) => {
+        if (!cancelled) {
+          setLoadedFollowState({ creatorUid, followerUid, status });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          console.error("Could not load creator follow status:", error);
+          setLoadedFollowState({ creatorUid, followerUid, status: "none" });
+          setFollowErrorState({
+            creatorUid,
+            message: "We couldn't check your follow status. Please try again.",
+          });
+        }
+      });
 
-    if (creator?.uid) {
-      if (!user?.uid || creator.uid === user.uid) {
-        setFollowStatus("none");
-        return () => {
-          cancelled = true;
-        };
-      }
+    return () => {
+      cancelled = true;
+    };
+  }, [creator?.uid, user?.uid]);
 
-      setFollowStatus("loading");
-      void readFollowStatus(creator.uid, user.uid)
-        .then((status) => {
-          if (!cancelled) setFollowStatus(status);
-        })
-        .catch((error: unknown) => {
-          if (!cancelled) {
-            console.error("Could not load creator follow status:", error);
-            setFollowStatus("none");
-            setFollowError("We couldn't check your follow status. Please try again.");
-          }
-        });
+  useEffect(() => {
+    if (creator?.uid) return;
 
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setFollowStatus("none");
     const refreshFollowing = () => {
       setFollowingLocal(getFollowedCreators().includes(username));
     };
     queueMicrotask(refreshFollowing);
     const unsubscribe = subscribeToFollows(refreshFollowing);
-
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [creator?.uid, user?.uid, username]);
+    return unsubscribe;
+  }, [creator?.uid, username]);
 
   async function handleFollowAction() {
-    setFollowError("");
+    setFollowErrorState(null);
     if (!creator?.uid) {
       setFollowingLocal(toggleFollow(username).includes(username));
       return;
@@ -280,20 +291,22 @@ function CreatorProfileContent() {
     try {
       if (followStatus === "pending") {
         await cancelFollowRequest(creator.uid, user.uid);
-        setFollowStatus("none");
+        setLoadedFollowState({ creatorUid: creator.uid, followerUid: user.uid, status: "none" });
       } else if (followStatus === "following") {
         await unfollowCreator(creator.uid, user.uid);
-        setFollowStatus("none");
+        setLoadedFollowState({ creatorUid: creator.uid, followerUid: user.uid, status: "none" });
       } else {
-        setFollowStatus(await followCreator(creator.uid, user.uid));
+        const status = await followCreator(creator.uid, user.uid);
+        setLoadedFollowState({ creatorUid: creator.uid, followerUid: user.uid, status });
       }
     } catch (error: unknown) {
       console.error("Could not update creator follow:", error);
-      setFollowError(
-        error instanceof Error
+      setFollowErrorState({
+        creatorUid: creator.uid,
+        message: error instanceof Error
           ? error.message
           : "We couldn't update your follow. Please try again.",
-      );
+      });
     } finally {
       setFollowBusy(false);
     }
@@ -303,13 +316,15 @@ function CreatorProfileContent() {
   const [allPosts, setAllPosts] = useState<KindredPost[]>([]);
 
   useEffect(() => {
-    if (!creator || isPrivatePreview) {
-      setAllPosts([]);
-      return;
-    }
+    if (!creator || isPrivatePreview) return;
 
     const refreshPosts = () => {
-      void getPosts()
+      const loadPosts = creator.uid && creator.profileVisibility === "private"
+        ? getPostsForCreator(creator.uid)
+        : getPosts().then((posts) => posts.filter((post) =>
+            post.username?.trim().toLowerCase() === username.trim().toLowerCase(),
+          ));
+      void loadPosts
         .then(setAllPosts)
         .catch((error: unknown) => {
           console.error("Could not load Kindred posts:", error);
@@ -317,9 +332,11 @@ function CreatorProfileContent() {
     };
     queueMicrotask(refreshPosts);
 
-    const unsubscribe = subscribeToPosts(refreshPosts);
+    const unsubscribe = creator.uid && creator.profileVisibility === "private"
+      ? subscribeToCreatorPosts(creator.uid, refreshPosts)
+      : subscribeToPosts(refreshPosts);
     return unsubscribe;
-  }, [creator?.uid, creator?.username, isPrivatePreview]);
+  }, [creator, isPrivatePreview, username]);
 
   const creatorPosts = isPrivatePreview
     ? []
@@ -480,12 +497,13 @@ function CreatorProfileContent() {
   <p><strong>{creator.followers}</strong> followers</p>
   <p><strong>{followingCount}</strong> following</p>
 </div>
+        </section>
 
         {isPrivatePreview ? (
           <section className="mt-6 rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center">
             <h2 className="font-serif text-2xl">Private profile</h2>
             <p className="mt-2 text-sm text-[#827a89]">
-              Posts, portfolio work and commissions are visible to accepted followers.
+Follow this creator to request access to their private profile.
             </p>
           </section>
         ) : (
@@ -667,7 +685,6 @@ function CreatorProfileContent() {
               )}
             </div>
           )}
-        </section>
           </>
         )}
       </div>

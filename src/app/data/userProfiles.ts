@@ -4,6 +4,11 @@ import {
   getDoc,
   runTransaction,
   serverTimestamp,
+  collection,
+  getDocs,
+  query,
+  where,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
@@ -331,6 +336,47 @@ export async function saveUserProfile(
   const userRef = doc(db, "users", uid);
   const privateSettingsRef = doc(db, "users", uid, "private", "settings");
   const interests = [...new Set(input.interests.filter(isCreativeInterest))];
+  const nextVisibility = input.profileVisibility ?? "public";
+
+  async function syncExistingContentVisibility(): Promise<void> {
+    const postsSnapshot = await getDocs(
+      query(collection(db, "posts"), where("authorUid", "==", uid)),
+    );
+    let batch = writeBatch(db);
+    let pendingWrites = 0;
+    const flush = async () => {
+      if (pendingWrites === 0) return;
+      await batch.commit();
+      batch = writeBatch(db);
+      pendingWrites = 0;
+    };
+
+    for (const postSnapshot of postsSnapshot.docs) {
+      batch.update(postSnapshot.ref, { visibility: nextVisibility });
+      pendingWrites += 1;
+      const commentsSnapshot = await getDocs(
+        query(collection(db, "comments"), where("postId", "==", postSnapshot.id)),
+      );
+      for (const commentSnapshot of commentsSnapshot.docs) {
+        batch.update(commentSnapshot.ref, {
+          postAuthorUid: uid,
+          visibility: nextVisibility,
+        });
+        pendingWrites += 1;
+        if (pendingWrites >= 450) await flush();
+      }
+      if (pendingWrites >= 450) await flush();
+    }
+    await flush();
+  }
+
+  const existingProfile = await getDoc(userRef);
+  const previousVisibility = existingProfile.data()?.profileVisibility === "private"
+    ? "private"
+    : "public";
+  // Hide content before changing the profile to private. When going public,
+  // publish the profile first so posts remain protected during the migration.
+  if (nextVisibility === "private") await syncExistingContentVisibility();
 
   let savedAvatarUrl: string | null = null;
   let savedBannerUrl: string | null = null;
@@ -393,7 +439,7 @@ export async function saveUserProfile(
         avatarUrl,
         bannerUrl,
         interests,
-        profileVisibility: input.profileVisibility ?? "public",
+        profileVisibility: nextVisibility,
         profileComplete: true,
         ...(userSnapshot.exists() ? {} : { createdAt: serverTimestamp() }),
         updatedAt: serverTimestamp(),
@@ -409,6 +455,10 @@ export async function saveUserProfile(
     }
   });
 
+  if (nextVisibility === "public" || previousVisibility === "private") {
+    await syncExistingContentVisibility();
+  }
+
   return {
     uid,
     displayName,
@@ -418,7 +468,7 @@ export async function saveUserProfile(
     avatarUrl: savedAvatarUrl,
     bannerUrl: savedBannerUrl,
     interests,
-    profileVisibility: input.profileVisibility ?? "public",
+    profileVisibility: nextVisibility,
     notificationPreferences:
       input.notificationPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES,
     profileComplete: true,

@@ -84,6 +84,7 @@ async function seedData() {
       time: "Just now",
       likes: 0,
       comments: 0,
+      visibility: "public",
       createdAt: new Date(),
     });
     await setDoc(doc(database, "posts", "foreign-post"), {
@@ -97,10 +98,27 @@ async function seedData() {
       time: "Just now",
       likes: 0,
       comments: 0,
+      visibility: "public",
+      createdAt: new Date(),
+    });
+    await setDoc(doc(database, "posts", "private-post"), {
+      authorUid: "privateUser",
+      creator: "Private Artist",
+      username: "private_artist",
+      avatar: "P",
+      avatarColor: "#e9e1f0",
+      content: "Private post body",
+      tags: [],
+      time: "Just now",
+      likes: 0,
+      comments: 1,
+      visibility: "private",
       createdAt: new Date(),
     });
     await setDoc(doc(database, "comments", "owned-comment"), {
       postId: "owned-post",
+      postAuthorUid: "publicUser",
+      visibility: "public",
       authorUid: "publicUser",
       username: "public_artist",
       displayName: "Public Artist",
@@ -110,11 +128,29 @@ async function seedData() {
     });
     await setDoc(doc(database, "comments", "foreign-comment"), {
       postId: "foreign-post",
+      postAuthorUid: "attacker",
+      visibility: "public",
       authorUid: "attacker",
       username: "other_artist",
       displayName: "Other Artist",
       avatar: "O",
       content: "Another user's comment",
+      createdAt: new Date(),
+    });
+    await setDoc(doc(database, "comments", "private-comment"), {
+      postId: "private-post",
+      postAuthorUid: "privateUser",
+      visibility: "private",
+      authorUid: "attacker",
+      username: "other_artist",
+      displayName: "Other Artist",
+      avatar: "O",
+      content: "Private comment body",
+      createdAt: new Date(),
+    });
+    await setDoc(doc(database, "users", "privateUser", "followers", "trustedFollower"), {
+      followerUid: "trustedFollower",
+      status: "following",
       createdAt: new Date(),
     });
   });
@@ -215,6 +251,8 @@ test("private profile access requires an accepted follow and follow transitions 
 
   await assertFails(getDoc(privateProfile));
   await assertSucceeds(setDoc(followRef, followRecord));
+  await assertSucceeds(getDocs(collection(creator, "users", "privateUser", "followers")));
+  await assertFails(getDocs(collection(requester, "users", "privateUser", "followers")));
   await assertFails(getDoc(privateProfile));
   await assertFails(updateDoc(followRef, { status: "following" }));
   await assertFails(setDoc(
@@ -356,6 +394,7 @@ test("post writes require the authenticated author's profile identity", async ()
     time: "Just now",
     likes: 0,
     comments: 0,
+    visibility: "public",
     createdAt: new Date(),
   };
 
@@ -384,11 +423,31 @@ test("post writes require the authenticated author's profile identity", async ()
   await assertSucceeds(deleteDoc(doc(owner, "posts", "owned-post")));
 });
 
+test("private posts and comments are limited to the creator and accepted followers", async () => {
+  const visitor = testEnv.unauthenticatedContext().firestore();
+  const stranger = testEnv.authenticatedContext("attacker").firestore();
+  const follower = testEnv.authenticatedContext("trustedFollower").firestore();
+  const creator = testEnv.authenticatedContext("privateUser").firestore();
+
+  await assertFails(getDoc(doc(visitor, "posts", "private-post")));
+  await assertFails(getDoc(doc(stranger, "posts", "private-post")));
+  await assertFails(getDoc(doc(stranger, "comments", "private-comment")));
+  await assertSucceeds(getDoc(doc(follower, "posts", "private-post")));
+  await assertSucceeds(getDoc(doc(follower, "comments", "private-comment")));
+  await assertSucceeds(getDoc(doc(creator, "posts", "private-post")));
+  await assertSucceeds(
+    getDocs(query(collection(visitor, "posts"), where("visibility", "==", "public"))),
+  );
+  await assertFails(getDocs(collection(visitor, "posts")));
+});
+
 test("comment writes bind display name and username to the authenticated profile", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const attacker = testEnv.authenticatedContext("attacker").firestore();
   const comment = {
     postId: "owned-post",
+    postAuthorUid: "publicUser",
+    visibility: "public",
     authorUid: "publicUser",
     username: "public_artist",
     displayName: "Public Artist",

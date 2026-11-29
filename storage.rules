@@ -18,23 +18,46 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*');
     }
 
+    function profileIsPublic(uid) {
+      return firestore.exists(/databases/(default)/documents/users/$(uid))
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.profileComplete == true
+        && (!firestore.get(/databases/(default)/documents/users/$(uid)).data.keys().hasAny(['profileVisibility'])
+          || firestore.get(/databases/(default)/documents/users/$(uid)).data.profileVisibility == 'public');
+    }
+
+    function acceptedFollower(uid) {
+      return signedIn()
+        && request.auth.uid != uid
+        && firestore.exists(/databases/(default)/documents/users/$(uid)/followers/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(uid)/followers/$(request.auth.uid)).data.status == 'following';
+    }
+
+    function canReadProfileContent(uid) {
+      return owns(uid) || profileIsPublic(uid) || acceptedFollower(uid);
+    }
+
     // User profile pictures and banners
     match /users/{uid}/profile/{fileName} {
-      allow read: if true;
+      allow read: if canReadProfileContent(uid);
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }
 
     // Creator portfolio images
     match /users/{uid}/portfolio/{fileName} {
-      allow read: if true;
+      allow read: if canReadProfileContent(uid);
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }
 
     // Community post images
     match /users/{uid}/posts/{postId} {
-      allow read: if true;
+      allow read: if owns(uid)
+        || (firestore.exists(/databases/(default)/documents/posts/$(postId))
+          && firestore.get(/databases/(default)/documents/posts/$(postId)).data.authorUid == uid
+          && (firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'public'
+            || (firestore.get(/databases/(default)/documents/posts/$(postId)).data.visibility == 'private'
+              && acceptedFollower(uid))));
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }

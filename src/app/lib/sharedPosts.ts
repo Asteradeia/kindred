@@ -6,8 +6,8 @@ import {
   getDoc,
   getDocs,
   onSnapshot,
-  orderBy,
   query,
+  where,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -17,6 +17,17 @@ import { posts as initialPosts, type KindredPost } from "@/app/data/posts";
 
 const postsCollection = collection(db, "posts");
 const LEGACY_POSTS_KEY = "kindred-posts";
+
+function timestampValue(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string") return Date.parse(value) || 0;
+  if (typeof value === "object" && value !== null) {
+    const timestamp = value as { toMillis?: () => number; seconds?: number };
+    if (typeof timestamp.toMillis === "function") return timestamp.toMillis();
+    if (typeof timestamp.seconds === "number") return timestamp.seconds * 1000;
+  }
+  return 0;
+}
 
 function isLegacyPost(value: unknown): value is KindredPost {
   if (typeof value !== "object" || value === null) return false;
@@ -59,13 +70,32 @@ export async function getPosts(): Promise<KindredPost[]> {
     return initialPosts;
   }
 
-  const snapshot = await getDocs(query(postsCollection, orderBy("createdAt", "desc")));
+  const snapshot = await getDocs(
+    query(postsCollection, where("visibility", "==", "public")),
+  );
   const userPosts = snapshot.docs.map(
     (post) => ({ ...post.data(), id: post.id }) as KindredPost,
-  );
+  ).sort((left, right) => timestampValue((right as unknown as Record<string, unknown>).createdAt) - timestampValue((left as unknown as Record<string, unknown>).createdAt));
   const knownIds = new Set([...userPosts, ...initialPosts].map((post) => post.id));
   const legacyPosts = getLegacyPosts().filter((post) => !knownIds.has(post.id));
   return [...userPosts, ...legacyPosts, ...initialPosts];
+}
+
+export async function getPostsForCreator(authorUid: string): Promise<KindredPost[]> {
+  if (typeof window === "undefined") return [];
+  const snapshot = await getDocs(
+    query(postsCollection, where("authorUid", "==", authorUid)),
+  );
+  return snapshot.docs.map(
+    (post) => ({ ...post.data(), id: post.id }) as KindredPost,
+  ).sort((left, right) => timestampValue((right as unknown as Record<string, unknown>).createdAt) - timestampValue((left as unknown as Record<string, unknown>).createdAt));
+}
+
+export async function getPostById(postId: string): Promise<KindredPost | null> {
+  const snapshot = await getDoc(doc(postsCollection, postId));
+  return snapshot.exists()
+    ? ({ ...snapshot.data(), id: snapshot.id } as KindredPost)
+    : null;
 }
 
 export async function addPost(post: KindredPost): Promise<void> {
@@ -78,8 +108,13 @@ export async function addPost(post: KindredPost): Promise<void> {
   }
 
   const { id, image, ...postData } = post;
+  const profileSnapshot = await getDoc(doc(db, "users", currentUser.uid));
+  const visibility = profileSnapshot.data()?.profileVisibility === "private"
+    ? "private"
+    : "public";
   await setDoc(doc(postsCollection, id), {
     ...postData,
+    visibility,
     ...(image ? { image } : {}),
     createdAt: serverTimestamp(),
   });
@@ -134,11 +169,39 @@ export function subscribeToPosts(
   if (typeof window === "undefined") return () => {};
 
   return onSnapshot(
-    postsCollection,
+    query(postsCollection, where("visibility", "==", "public")),
     callback,
     (error) => {
       console.error("Could not subscribe to Kindred posts:", error);
       onError?.(error);
     },
   );
+}
+
+export function subscribeToCreatorPosts(
+  authorUid: string,
+  callback: () => void,
+  onError?: (error: Error) => void,
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  return onSnapshot(
+    query(postsCollection, where("authorUid", "==", authorUid)),
+    callback,
+    (error) => {
+      console.error("Could not subscribe to creator posts:", error);
+      onError?.(error);
+    },
+  );
+}
+
+export function subscribeToPost(
+  postId: string,
+  callback: () => void,
+  onError?: (error: Error) => void,
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  return onSnapshot(doc(postsCollection, postId), callback, (error) => {
+    console.error("Could not subscribe to post:", error);
+    onError?.(error);
+  });
 }

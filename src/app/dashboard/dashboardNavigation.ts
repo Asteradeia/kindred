@@ -82,6 +82,12 @@ export const DASHBOARD_NAV_GROUPS: DashboardNavGroup[] = [
         description: "Keep track of creative deadlines and dates.",
       },
       {
+        label: "Followers",
+        href: "/dashboard/followers",
+        icon: "♡",
+        description: "Approve follow requests and manage your followers.",
+      },
+      {
         label: "Notifications",
         href: "/dashboard/notifications",
         icon: "♡",
