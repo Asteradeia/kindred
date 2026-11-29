@@ -4,7 +4,8 @@ import { storage } from "@/lib/firebase";
 
 export async function uploadProfileImage(
   uid: string,
-  file: File
+  file: File,
+  kind: "avatar" | "banner" = "avatar",
 ): Promise<string> {
   if (!file.type.startsWith("image/")) {
     throw new Error("Please select an image file.");
@@ -18,7 +19,7 @@ export async function uploadProfileImage(
 
   const imageRef = ref(
     storage,
-    `users/${uid}/profile/${Date.now()}-${safeFileName}`
+    `users/${uid}/profile/${kind}-${Date.now()}-${safeFileName}`
   );
 
   await uploadBytes(imageRef, file);

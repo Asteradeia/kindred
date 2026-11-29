@@ -201,6 +201,56 @@ test("users can update only their own public profile without exposing private fi
   );
 });
 
+test("private profile access requires an accepted follow and follow transitions are owner controlled", async () => {
+  const requester = testEnv.authenticatedContext("attacker").firestore();
+  const creator = testEnv.authenticatedContext("privateUser").firestore();
+  const other = testEnv.authenticatedContext("publicUser").firestore();
+  const privateProfile = doc(requester, "users", "privateUser");
+  const followRef = doc(requester, "users", "privateUser", "followers", "attacker");
+  const followRecord = {
+    followerUid: "attacker",
+    status: "pending",
+    createdAt: new Date(),
+  };
+
+  await assertFails(getDoc(privateProfile));
+  await assertSucceeds(setDoc(followRef, followRecord));
+  await assertFails(getDoc(privateProfile));
+  await assertFails(updateDoc(followRef, { status: "following" }));
+  await assertFails(setDoc(
+    doc(other, "users", "privateUser", "followers", "publicUser"),
+    { followerUid: "publicUser", status: "following", createdAt: new Date() },
+  ));
+
+  await assertSucceeds(updateDoc(
+    doc(creator, "users", "privateUser", "followers", "attacker"),
+    { status: "following", updatedAt: new Date() },
+  ));
+  await assertSucceeds(getDoc(privateProfile));
+  await assertSucceeds(deleteDoc(
+    doc(creator, "users", "privateUser", "followers", "attacker"),
+  ));
+  await assertFails(getDoc(privateProfile));
+});
+
+test("public follows are immediate and private requests cannot impersonate another user", async () => {
+  const follower = testEnv.authenticatedContext("attacker").firestore();
+  const publicFollow = doc(follower, "users", "publicUser", "followers", "attacker");
+  await assertSucceeds(setDoc(publicFollow, {
+    followerUid: "attacker",
+    status: "following",
+    createdAt: new Date(),
+  }));
+  await assertFails(setDoc(
+    doc(follower, "users", "publicUser", "followers", "privateUser"),
+    { followerUid: "privateUser", status: "following", createdAt: new Date() },
+  ));
+  await assertFails(setDoc(
+    doc(follower, "users", "publicUser", "followers", "attacker"),
+    { followerUid: "attacker", status: "pending", createdAt: new Date() },
+  ));
+});
+
 test("dashboard preferences are private and limited to supported widgets", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const otherUser = testEnv.authenticatedContext("attacker").firestore();

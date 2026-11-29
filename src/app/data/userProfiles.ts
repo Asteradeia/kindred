@@ -259,16 +259,30 @@ export async function getUserProfileByUsername(
     if (
       error instanceof Error &&
       "code" in error &&
-      error.code === "permission-denied"
+      error.code === "permission-denied" &&
+      requesterUid !== uid
     ) {
-      return null;
+      // The username index is public. Return only a minimal private-profile
+      // shell so a visitor can send a follow request without reading content.
+      return {
+        uid,
+        displayName: normalizedUsername,
+        username: normalizedUsername,
+        usernameNormalized: normalizedUsername,
+        about: "",
+        avatarUrl: null,
+        bannerUrl: null,
+        interests: [],
+        profileVisibility: "private",
+        notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
+        profileComplete: true,
+      };
     }
     throw error;
   }
-  return profile?.profileComplete &&
-    (profile.profileVisibility === "public" || profile.uid === requesterUid)
-    ? profile
-    : null;
+  // Firestore rules allow this read only for public profiles, the owner, or an
+  // accepted follower. Keep the client result aligned with that authorization.
+  return profile?.profileComplete ? profile : null;
 }
 
 export async function isUsernameAvailable(

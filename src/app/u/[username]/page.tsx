@@ -2,7 +2,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import type { KindredPost } from "@/app/data/posts";
 import { getPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
@@ -12,6 +12,13 @@ import {
   subscribeToFollows,
 } from "@/app/lib/follows";
 import { getUserProfileByUsername } from "@/app/data/userProfiles";
+import {
+  cancelFollowRequest,
+  followCreator,
+  getFollowStatus as readFollowStatus,
+  unfollowCreator,
+  type FollowStatus,
+} from "@/app/data/follows";
 import { useAuth } from "@/app/data/AuthContext";
 const creators = {
   mossandmoon: {
@@ -113,7 +120,12 @@ const creators = {
   },
 };
 
-type Creator = (typeof creators)[keyof typeof creators];
+type Creator = (typeof creators)[keyof typeof creators] & {
+  uid?: string;
+  profileVisibility?: "public" | "private";
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+};
 
 type CreatorLookupState = {
   username: string;
@@ -123,6 +135,7 @@ type CreatorLookupState = {
 
 function CreatorProfileContent() {
   const params = useParams();
+  const router = useRouter();
   const username = String(params.username).toLowerCase();
   const { user } = useAuth();
 
@@ -151,12 +164,16 @@ function CreatorProfileContent() {
 
         const registeredCreator: Creator | null = profile
           ? {
+              uid: profile.uid,
+              profileVisibility: profile.profileVisibility,
               name: profile.displayName,
               username: profile.username,
               avatar:
                 profile.displayName.trim().charAt(0).toUpperCase() ||
                 profile.username.charAt(0).toUpperCase(),
               banner: "A little space to create",
+              avatarUrl: profile.avatarUrl,
+              bannerUrl: profile.bannerUrl,
               bio: profile.about,
               interests: profile.interests,
               posts: 0,
@@ -188,41 +205,129 @@ function CreatorProfileContent() {
     };
   }, [staticCreator, user?.uid, username]);
 
-  const [following, setFollowing] = useState(false);
+  const [followingLocal, setFollowingLocal] = useState(false);
+  const [followStatus, setFollowStatus] = useState<FollowStatus | "loading">("loading");
+  const [followBusy, setFollowBusy] = useState(false);
+  const [followError, setFollowError] = useState("");
   const followingCount = creator?.following ?? 0;
-useEffect(() => {
-  const refreshFollowing = () => {
-    setFollowing(getFollowedCreators().includes(username));
-  };
+  const isOwnProfile = Boolean(creator?.uid && creator.uid === user?.uid);
+  const isPrivatePreview = Boolean(
+    creator?.uid &&
+    creator.profileVisibility === "private" &&
+    !isOwnProfile &&
+    followStatus !== "following",
+  );
+  const isFollowing = creator?.uid
+    ? followStatus === "following"
+    : followingLocal;
 
-  queueMicrotask(refreshFollowing);
-  const unsubscribe = subscribeToFollows(refreshFollowing);
+  useEffect(() => {
+    let cancelled = false;
+    setFollowError("");
 
-  return unsubscribe;
-}, [username]);
+    if (creator?.uid) {
+      if (!user?.uid || creator.uid === user.uid) {
+        setFollowStatus("none");
+        return () => {
+          cancelled = true;
+        };
+      }
+
+      setFollowStatus("loading");
+      void readFollowStatus(creator.uid, user.uid)
+        .then((status) => {
+          if (!cancelled) setFollowStatus(status);
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            console.error("Could not load creator follow status:", error);
+            setFollowStatus("none");
+            setFollowError("We couldn't check your follow status. Please try again.");
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setFollowStatus("none");
+    const refreshFollowing = () => {
+      setFollowingLocal(getFollowedCreators().includes(username));
+    };
+    queueMicrotask(refreshFollowing);
+    const unsubscribe = subscribeToFollows(refreshFollowing);
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [creator?.uid, user?.uid, username]);
+
+  async function handleFollowAction() {
+    setFollowError("");
+    if (!creator?.uid) {
+      setFollowingLocal(toggleFollow(username).includes(username));
+      return;
+    }
+    if (!user?.uid) {
+      router.push(`/login?redirect=${encodeURIComponent(`/u/${username}`)}`);
+      return;
+    }
+    if (creator.uid === user.uid || followBusy || followStatus === "loading") return;
+
+    setFollowBusy(true);
+    try {
+      if (followStatus === "pending") {
+        await cancelFollowRequest(creator.uid, user.uid);
+        setFollowStatus("none");
+      } else if (followStatus === "following") {
+        await unfollowCreator(creator.uid, user.uid);
+        setFollowStatus("none");
+      } else {
+        setFollowStatus(await followCreator(creator.uid, user.uid));
+      }
+    } catch (error: unknown) {
+      console.error("Could not update creator follow:", error);
+      setFollowError(
+        error instanceof Error
+          ? error.message
+          : "We couldn't update your follow. Please try again.",
+      );
+    } finally {
+      setFollowBusy(false);
+    }
+  }
+
   const [activeTab, setActiveTab] = useState("Posts");
   const [allPosts, setAllPosts] = useState<KindredPost[]>([]);
 
-useEffect(() => {
-  const refreshPosts = () => {
-    void getPosts()
-      .then(setAllPosts)
-      .catch((error: unknown) => {
-        console.error("Could not load Kindred posts:", error);
+  useEffect(() => {
+    if (!creator || isPrivatePreview) {
+      setAllPosts([]);
+      return;
+    }
+
+    const refreshPosts = () => {
+      void getPosts()
+        .then(setAllPosts)
+        .catch((error: unknown) => {
+          console.error("Could not load Kindred posts:", error);
+        });
+    };
+    queueMicrotask(refreshPosts);
+
+    const unsubscribe = subscribeToPosts(refreshPosts);
+    return unsubscribe;
+  }, [creator?.uid, creator?.username, isPrivatePreview]);
+
+  const creatorPosts = isPrivatePreview
+    ? []
+    : allPosts.filter((post) => {
+        const postUsername = post.username?.trim().toLowerCase();
+        const profileUsername = username.trim().toLowerCase();
+        return postUsername === profileUsername;
       });
-  };
-  queueMicrotask(refreshPosts);
-
-  const unsubscribe = subscribeToPosts(refreshPosts);
-
-  return unsubscribe;
-}, []);
-
-const creatorPosts = allPosts.filter((post) => {
-  const postUsername = post.username?.trim().toLowerCase();
-  const profileUsername = username.trim().toLowerCase();
-  return postUsername === profileUsername;
-});
 
   if (!creator && isLoadingRegisteredProfile) {
     return (
@@ -268,7 +373,12 @@ const creatorPosts = allPosts.filter((post) => {
       <div className="mx-auto max-w-7xl px-5 py-10">
         {/* Banner */}
         <section
-          style={{ backgroundColor: creator.color }}
+          style={{
+            backgroundColor: creator.color,
+            backgroundImage: creator.bannerUrl ? `url("${creator.bannerUrl}")` : undefined,
+            backgroundSize: creator.bannerUrl ? "cover" : undefined,
+            backgroundPosition: creator.bannerUrl ? "center" : undefined,
+          }}
           className="relative h-64 overflow-hidden rounded-[2rem] md:h-80"
         >
           <div className="absolute left-12 top-12 text-5xl text-[#a98ebc]">✳</div>
@@ -281,10 +391,17 @@ const creatorPosts = allPosts.filter((post) => {
         {/* Profile heading */}
         <section className="relative px-4 pb-8">
           <div
-            style={{ backgroundColor: creator.color }}
+            role="img"
+            aria-label={`${creator.name} profile picture`}
+            style={{
+              backgroundColor: creator.color,
+              backgroundImage: creator.avatarUrl ? `url("${creator.avatarUrl}")` : undefined,
+              backgroundSize: creator.avatarUrl ? "cover" : undefined,
+              backgroundPosition: creator.avatarUrl ? "center" : undefined,
+            }}
             className="-mt-16 flex h-32 w-32 items-center justify-center rounded-full border-8 border-[#faf8f5] font-serif text-5xl text-[#75558c] md:h-40 md:w-40"
           >
-            {creator.avatar}
+            {creator.avatarUrl ? null : creator.avatar}
           </div>
 
           <div className="mt-4 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
@@ -294,16 +411,31 @@ const creatorPosts = allPosts.filter((post) => {
             </div>
 
             <div className="flex flex-wrap gap-3">
-              <button
-                onClick={() => setFollowing(toggleFollow(username).includes(username))}
-                className={`rounded-full px-7 py-3 text-sm transition ${
-                  following
-                    ? "border border-[#dcd2e2] bg-white text-[#75558c]"
-                    : "bg-[#75558c] text-white hover:bg-[#59406f]"
-                }`}
-              >
-                {following ? "✓ Following" : "+ Follow"}
-              </button>
+              {!isOwnProfile && (
+                <button
+                  type="button"
+                  onClick={() => void handleFollowAction()}
+                  disabled={followBusy || (Boolean(creator.uid) && followStatus === "loading")}
+                  title={isFollowing ? "Unfollow creator" : undefined}
+                  className={`rounded-full px-7 py-3 text-sm transition disabled:cursor-wait disabled:opacity-60 ${
+                    isFollowing || followStatus === "pending"
+                      ? "border border-[#dcd2e2] bg-white text-[#75558c]"
+                      : "bg-[#75558c] text-white hover:bg-[#59406f]"
+                  }`}
+                >
+                  {followBusy
+                    ? "Updating..."
+                    : creator.uid && !user
+                      ? "Sign in to follow"
+                      : followStatus === "loading" && creator.uid
+                        ? "Checking..."
+                        : followStatus === "pending"
+                          ? "Request pending · Cancel"
+                          : isFollowing
+                            ? "✓ Following · Unfollow"
+                            : "+ Follow"}
+                </button>
+              )}
 
               <button
                 onClick={() => alert("Messaging will be implemented in a later stage!")}
@@ -313,23 +445,34 @@ const creatorPosts = allPosts.filter((post) => {
               </button>
             </div>
           </div>
+          {followError && (
+            <p role="alert" className="mt-4 text-sm text-red-700">{followError}</p>
+          )}
 
           {/* Bio */}
-          <p className="mt-7 max-w-3xl text-base leading-8 text-[#62596b]">
-            {creator.bio}
-          </p>
+          {isPrivatePreview ? (
+            <p className="mt-7 max-w-3xl text-base leading-8 text-[#62596b]">
+              This creator keeps their profile private. Follow to request access.
+            </p>
+          ) : (
+            <>
+              <p className="mt-7 max-w-3xl text-base leading-8 text-[#62596b]">
+                {creator.bio}
+              </p>
 
-          {/* Interests */}
-          <div className="mt-5 flex flex-wrap gap-2">
-            {creator.interests.map((interest) => (
-              <span
-                key={interest}
-                className="rounded-full bg-[#eee8f2] px-4 py-2 text-sm text-[#75558c]"
-              >
-                {interest}
-              </span>
-            ))}
-          </div>
+              {/* Interests */}
+              <div className="mt-5 flex flex-wrap gap-2">
+                {creator.interests.map((interest) => (
+                  <span
+                    key={interest}
+                    className="rounded-full bg-[#eee8f2] px-4 py-2 text-sm text-[#75558c]"
+                  >
+                    {interest}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
 
           {/* Stats */}
    <div className="mt-8 flex flex-wrap gap-8 text-sm">
@@ -338,6 +481,15 @@ const creatorPosts = allPosts.filter((post) => {
   <p><strong>{followingCount}</strong> following</p>
 </div>
 
+        {isPrivatePreview ? (
+          <section className="mt-6 rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center">
+            <h2 className="font-serif text-2xl">Private profile</h2>
+            <p className="mt-2 text-sm text-[#827a89]">
+              Posts, portfolio work and commissions are visible to accepted followers.
+            </p>
+          </section>
+        ) : (
+          <>
         {/* Profile tabs */}
         <section className="mt-6 border-b border-[#e9e3eb]">
           <div className="flex gap-2 overflow-x-auto">
@@ -516,6 +668,8 @@ const creatorPosts = allPosts.filter((post) => {
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </main>
   );

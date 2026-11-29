@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { useAuth } from "@/app/data/AuthContext";
+import { uploadProfileImage } from "@/lib/storage";
 import { deleteUserContent } from "@/app/data/userContent";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -35,6 +36,8 @@ function SettingsForm() {
   const [displayName, setDisplayName] = useState<string | undefined>();
   const [username, setUsername] = useState<string | undefined>();
   const [about, setAbout] = useState<string | undefined>();
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [profileVisibility, setProfileVisibility] =
     useState<ProfileVisibility | undefined>();
   const [notificationPreferences, setNotificationPreferences] =
@@ -94,15 +97,26 @@ function SettingsForm() {
     setSavingProfile(true);
 
     try {
+      const avatarUrl = avatarFile
+        ? await uploadProfileImage(accountUser.uid, avatarFile, "avatar")
+        : accountProfile.avatarUrl;
+      const bannerUrl = bannerFile
+        ? await uploadProfileImage(accountUser.uid, bannerFile, "banner")
+        : accountProfile.bannerUrl;
+
       await saveUserProfile(accountUser.uid, {
         displayName: currentDisplayName,
         username: currentUsername,
         about: currentAbout,
+        avatarUrl,
+        bannerUrl,
         interests: accountProfile.interests,
         profileVisibility: currentProfileVisibility,
         notificationPreferences: currentNotificationPreferences,
       });
       await refreshProfile();
+      setAvatarFile(null);
+      setBannerFile(null);
       setProfileMessage("Your account settings have been saved.");
     } catch (error: unknown) {
       console.error("Could not save account settings:", error);
@@ -330,6 +344,33 @@ function SettingsForm() {
                     {verificationMessage}
                   </p>
                 )}
+              </div>
+
+              <div className="grid gap-4 border-t border-[#eee8f0] pt-5 sm:grid-cols-2">
+                <label className="block text-sm font-medium">
+                  Profile picture
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => setAvatarFile(event.target.files?.[0] ?? null)}
+                    className="mt-2 block w-full text-sm text-[#827a89] file:mr-3 file:rounded-full file:border-0 file:bg-[#eee8f2] file:px-4 file:py-2 file:text-sm file:font-medium file:text-[#59406f]"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-[#827a89]">
+                    {avatarFile?.name ?? (accountProfile.avatarUrl ? "Current picture saved" : "Optional, up to 5 MB")}
+                  </span>
+                </label>
+                <label className="block text-sm font-medium">
+                  Profile banner
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => setBannerFile(event.target.files?.[0] ?? null)}
+                    className="mt-2 block w-full text-sm text-[#827a89] file:mr-3 file:rounded-full file:border-0 file:bg-[#eee8f2] file:px-4 file:py-2 file:text-sm file:font-medium file:text-[#59406f]"
+                  />
+                  <span className="mt-1 block text-xs font-normal text-[#827a89]">
+                    {bannerFile?.name ?? (accountProfile.bannerUrl ? "Current banner saved" : "Optional, up to 5 MB")}
+                  </span>
+                </label>
               </div>
 
               <div className="border-t border-[#eee8f0] pt-5">

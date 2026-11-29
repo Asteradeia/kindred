@@ -9,6 +9,48 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    function profileIsPublic(uid) {
+      let profilePath = /databases/$(database)/documents/users/$(uid);
+      return exists(profilePath)
+        && get(profilePath).data.profileComplete == true
+        && (!get(profilePath).data.keys().hasAny(['profileVisibility'])
+          || get(profilePath).data.profileVisibility == 'public');
+    }
+
+    function profileIsPrivate(uid) {
+      let profilePath = /databases/$(database)/documents/users/$(uid);
+      return exists(profilePath)
+        && get(profilePath).data.profileComplete == true
+        && get(profilePath).data.profileVisibility == 'private';
+    }
+
+    function acceptedFollower(uid) {
+      let followPath = /databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid);
+      return signedIn()
+        && request.auth.uid != uid
+        && exists(followPath)
+        && get(followPath).data.status == 'following';
+    }
+
+    function validFollowRecord(followerUid) {
+      return request.resource.data.keys().hasOnly([
+          'followerUid',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'followerUid',
+          'status',
+          'createdAt'
+        ])
+        && request.resource.data.followerUid == followerUid
+        && request.resource.data.status in ['pending', 'following']
+        && request.resource.data.createdAt is timestamp
+        && (!request.resource.data.keys().hasAny(['updatedAt'])
+          || request.resource.data.updatedAt is timestamp);
+    }
+
     function validUsername(username) {
       return username is string
         && username.matches('^[a-z0-9_]{3,20}$')
@@ -116,7 +158,8 @@ service cloud.firestore {
         || (
           !resource.data.keys().hasAny(['notificationPreferences'])
           && (
-            !resource.data.keys().hasAny(['profileVisibility'])
+            acceptedFollower(uid)
+            || !resource.data.keys().hasAny(['profileVisibility'])
             || resource.data.profileVisibility == 'public'
           )
         );
@@ -178,6 +221,26 @@ service cloud.firestore {
           );
         allow delete: if owns(uid)
           && documentId in ['settings', 'dashboard'];
+      }
+      match /followers/{followerUid} {
+        allow get: if owns(uid) || owns(followerUid);
+        allow list: if owns(uid);
+        allow create: if owns(followerUid)
+          && followerUid != uid
+          && validFollowRecord(followerUid)
+          && (
+            (request.resource.data.status == 'following' && profileIsPublic(uid))
+            || (request.resource.data.status == 'pending' && profileIsPrivate(uid))
+          );
+        allow update: if owns(uid)
+          && followerUid != uid
+          && resource.data.followerUid == followerUid
+          && resource.data.status == 'pending'
+          && validFollowRecord(followerUid)
+          && request.resource.data.status == 'following'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'updatedAt']);
+        allow delete: if owns(uid) || owns(followerUid);
       }
     }
 
