@@ -717,7 +717,7 @@ Follow this creator to request access to their private profile.
                     <input
                       ref={portfolioFileRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/gif,image/webp"
                       required
                       className="mt-2 block w-full text-xs"
                     />

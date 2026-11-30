@@ -8,6 +8,7 @@ import {
 } from "firebase/firestore";
 import { deleteObject, ref, uploadBytes } from "firebase/storage";
 import { auth, db, storage } from "@/lib/firebase";
+import { isSupportedImageFile } from "@/lib/storage";
 
 export type CreatorPortfolioItem = {
   id: string;
@@ -55,8 +56,8 @@ export async function addCreatorPortfolioItem(
   if (!cleanTitle || cleanTitle.length > 80) {
     throw new Error("Portfolio titles must be between 1 and 80 characters.");
   }
-  if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
-    throw new Error("Choose an image smaller than 5 MB.");
+  if (!isSupportedImageFile(file)) {
+    throw new Error("Choose a PNG, JPEG, GIF, or WebP image smaller than 5 MB.");
   }
 
   const itemRef = doc(getPortfolioCollection(uid));

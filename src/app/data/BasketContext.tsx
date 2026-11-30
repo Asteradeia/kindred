@@ -3,8 +3,7 @@
 import {
   createContext,
   useContext,
-  useEffect,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -18,48 +17,93 @@ interface BasketContextType {
 }
 
 const BasketContext = createContext<BasketContextType | undefined>(undefined);
+const BASKET_STORAGE_KEY = "kindred-basket";
+const EMPTY_BASKET: BasketItem[] = [];
+
+let cachedSerializedBasket: string | null | undefined;
+let cachedBasketItems: BasketItem[] = EMPTY_BASKET;
+const basketSubscribers = new Set<() => void>();
+
+function getBasketSnapshot(): BasketItem[] {
+  if (typeof window === "undefined") return EMPTY_BASKET;
+
+  let serializedBasket: string | null;
+  try {
+    serializedBasket = window.localStorage.getItem(BASKET_STORAGE_KEY);
+  } catch (error) {
+    console.error("Failed to load basket:", error);
+    return EMPTY_BASKET;
+  }
+
+  if (serializedBasket === cachedSerializedBasket) return cachedBasketItems;
+
+  cachedSerializedBasket = serializedBasket;
+  try {
+    const parsed: unknown = serializedBasket ? JSON.parse(serializedBasket) : [];
+    cachedBasketItems = Array.isArray(parsed) ? (parsed as BasketItem[]) : EMPTY_BASKET;
+  } catch (error) {
+    console.error("Failed to load basket:", error);
+    cachedBasketItems = EMPTY_BASKET;
+  }
+
+  return cachedBasketItems;
+}
+
+function subscribeToBasket(onStoreChange: () => void): () => void {
+  basketSubscribers.add(onStoreChange);
+  window.addEventListener("storage", handleStorageChange);
+
+  return () => {
+    basketSubscribers.delete(onStoreChange);
+    window.removeEventListener("storage", handleStorageChange);
+  };
+}
+
+function handleStorageChange(event: StorageEvent): void {
+  if (event.key !== null && event.key !== BASKET_STORAGE_KEY) return;
+  cachedSerializedBasket = undefined;
+  basketSubscribers.forEach((subscriber) => subscriber());
+}
+
+function saveBasket(items: BasketItem[]): void {
+  const serializedBasket = JSON.stringify(items);
+  try {
+    window.localStorage.setItem(BASKET_STORAGE_KEY, serializedBasket);
+  } catch (error) {
+    console.error("Failed to save basket:", error);
+    return;
+  }
+
+  cachedSerializedBasket = serializedBasket;
+  cachedBasketItems = items;
+  basketSubscribers.forEach((subscriber) => subscriber());
+}
 
 export function BasketProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<BasketItem[]>([]);
-  const [hydrated, setHydrated] = useState(false);
-
-  // Load saved basket when the app starts
-  useEffect(() => {
-    try {
-      const savedBasket = localStorage.getItem("kindred-basket");
-
-      if (savedBasket) {
-        setItems(JSON.parse(savedBasket));
-      }
-    } catch (error) {
-      console.error("Failed to load basket:", error);
-    }
-
-    setHydrated(true);
-  }, []);
-
-  // Save basket whenever it changes
-  useEffect(() => {
-    if (!hydrated) return;
-
-    localStorage.setItem("kindred-basket", JSON.stringify(items));
-  }, [items, hydrated]);
+  const items = useSyncExternalStore(
+    subscribeToBasket,
+    getBasketSnapshot,
+    () => EMPTY_BASKET,
+  );
 
   const addToBasket = (item: BasketItem) => {
-    setItems((current) => [...current, item]);
+    saveBasket([...getBasketSnapshot(), item]);
   };
-const removeFromBasket = (index: number) => {
-  setItems((current) => current.filter((_, i) => i !== index));
-};
+
+  const removeFromBasket = (index: number) => {
+    saveBasket(getBasketSnapshot().filter((_, i) => i !== index));
+  };
+
   const updateQuantity = (index: number, quantity: number) => {
-    setItems((current) =>
-      current.map((item, i) =>
+    saveBasket(
+      getBasketSnapshot().map((item, i) =>
         i === index
           ? { ...item, quantity: Math.max(1, quantity) }
           : item
-      )
+      ),
     );
   };
+
   return (
     <BasketContext.Provider
       value={{ items, addToBasket, removeFromBasket, updateQuantity }}

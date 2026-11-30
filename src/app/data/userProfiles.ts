@@ -486,11 +486,13 @@ export async function saveUserProfile(
 export async function deleteUserProfile(uid: string): Promise<void> {
   const userRef = doc(db, "users", uid);
   const privateSettingsRef = doc(db, "users", uid, "private", "settings");
+  const dashboardPreferencesRef = doc(db, "users", uid, "private", "dashboard");
 
   await runTransaction(db, async (transaction) => {
-    const [userSnapshot, privateSettingsSnapshot] = await Promise.all([
+    const [userSnapshot, privateSettingsSnapshot, dashboardPreferencesSnapshot] = await Promise.all([
       transaction.get(userRef),
       transaction.get(privateSettingsRef),
+      transaction.get(dashboardPreferencesRef),
     ]);
     const username =
       userSnapshot.exists() &&
@@ -512,6 +514,9 @@ export async function deleteUserProfile(uid: string): Promise<void> {
     }
     if (privateSettingsSnapshot.exists()) {
       transaction.delete(privateSettingsRef);
+    }
+    if (dashboardPreferencesSnapshot.exists()) {
+      transaction.delete(dashboardPreferencesRef);
     }
   });
 }

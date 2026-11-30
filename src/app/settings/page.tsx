@@ -351,7 +351,7 @@ function SettingsForm() {
                   Profile picture
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
                     onChange={(event) => setAvatarFile(event.target.files?.[0] ?? null)}
                     className="mt-2 block w-full text-sm text-[#827a89] file:mr-3 file:rounded-full file:border-0 file:bg-[#eee8f2] file:px-4 file:py-2 file:text-sm file:font-medium file:text-[#59406f]"
                   />
@@ -363,7 +363,7 @@ function SettingsForm() {
                   Profile banner
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
                     onChange={(event) => setBannerFile(event.target.files?.[0] ?? null)}
                     className="mt-2 block w-full text-sm text-[#827a89] file:mr-3 file:rounded-full file:border-0 file:bg-[#eee8f2] file:px-4 file:py-2 file:text-sm file:font-medium file:text-[#59406f]"
                   />

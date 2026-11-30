@@ -1,5 +1,6 @@
 import {
   collection,
+  collectionGroup,
   getDocs,
   query,
   where,
@@ -27,28 +28,37 @@ export async function deleteUserContent(uid: string): Promise<void> {
     throw new Error("You can only delete content owned by the signed-in account.");
   }
 
-  const [posts, comments] = await Promise.all([
+  const [posts, comments, portfolio, followers, following, listings] = await Promise.all([
     getDocs(query(collection(db, "posts"), where("authorUid", "==", uid))),
     getDocs(query(collection(db, "comments"), where("authorUid", "==", uid))),
+    getDocs(collection(db, "users", uid, "portfolio")),
+    getDocs(collection(db, "users", uid, "followers")),
+    getDocs(query(collectionGroup(db, "followers"), where("followerUid", "==", uid))),
+    getDocs(query(collection(db, "commissionListings"), where("creatorUid", "==", uid))),
   ]);
-  const ownedDocuments = [...posts.docs, ...comments.docs];
+  const ownedDocuments = [
+    ...posts.docs,
+    ...comments.docs,
+    ...portfolio.docs,
+    ...followers.docs,
+    ...following.docs,
+    ...listings.docs,
+  ];
 
-  for (let offset = 0; offset < ownedDocuments.length; offset += 500) {
+  for (let offset = 0; offset < ownedDocuments.length; offset += 450) {
     const batch = writeBatch(db);
     ownedDocuments
-      .slice(offset, offset + 500)
+      .slice(offset, offset + 450)
       .forEach((document) => batch.delete(document.ref));
     await batch.commit();
   }
 
-  const imageFiles = await getStorageFiles(
-    ref(storage, `users/${uid}/posts`),
-  );
-  for (let offset = 0; offset < imageFiles.length; offset += 20) {
+  const userFiles = await getStorageFiles(ref(storage, `users/${uid}`));
+  for (let offset = 0; offset < userFiles.length; offset += 20) {
     await Promise.all(
-      imageFiles
+      userFiles
         .slice(offset, offset + 20)
-        .map((image) => deleteObject(image)),
+        .map((file) => deleteObject(file)),
     );
   }
 }

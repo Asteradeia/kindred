@@ -15,7 +15,12 @@ service firebase.storage {
 
     function validImage() {
       return request.resource.size <= 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && request.resource.contentType in [
+          'image/jpeg',
+          'image/png',
+          'image/gif',
+          'image/webp'
+        ];
     }
 
     function profileIsPublic(uid) {
@@ -26,8 +31,11 @@ service firebase.storage {
     }
 
     function acceptedFollower(uid) {
+      let profilePath = /databases/(default)/documents/users/$(uid);
       return signedIn()
         && request.auth.uid != uid
+        && firestore.exists(profilePath)
+        && firestore.get(profilePath).data.profileComplete == true
         && firestore.exists(/databases/(default)/documents/users/$(uid)/followers/$(request.auth.uid))
         && firestore.get(/databases/(default)/documents/users/$(uid)/followers/$(request.auth.uid)).data.status == 'following';
     }
@@ -85,7 +93,8 @@ service firebase.storage {
 
     // Creative request reference images
     match /users/{uid}/requests/{requestId}/{fileName} {
-      allow read: if true;
+      // This legacy path has no participant-aware request lookup yet.
+      allow read: if owns(uid);
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }
@@ -98,6 +107,12 @@ service firebase.storage {
         && validCommissionAttachment();
       allow delete: if canAccessCommissionRequest(requestId)
         && firestore.get(/databases/(default)/documents/commissionRequests/$(requestId)).data.requesterUid == request.auth.uid;
+    }
+
+    // Account cleanup may enumerate an owner's objects before deleting them.
+    // This grants listing only; object reads and writes still use the rules above.
+    match /users/{uid}/{path=**} {
+      allow list: if owns(uid);
     }
   }
 }

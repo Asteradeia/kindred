@@ -25,11 +25,38 @@ service cloud.firestore {
     }
 
     function acceptedFollower(uid) {
+      let profilePath = /databases/$(database)/documents/users/$(uid);
       let followPath = /databases/$(database)/documents/users/$(uid)/followers/$(request.auth.uid);
       return signedIn()
         && request.auth.uid != uid
+        && exists(profilePath)
+        && get(profilePath).data.profileComplete == true
         && exists(followPath)
         && get(followPath).data.status == 'following';
+    }
+
+    function validOwnedProfileImage(uid, imagePath) {
+      return imagePath == null
+        || (imagePath is string
+          && imagePath.size() <= 2048
+          && imagePath.matches('^users/' + uid + '/profile/[A-Za-z0-9._-]+$'));
+    }
+
+    function validOwnedProfileImages(uid, data) {
+      return (!data.keys().hasAny(['avatarUrl'])
+          || validOwnedProfileImage(uid, data.avatarUrl))
+        && (!data.keys().hasAny(['bannerUrl'])
+          || validOwnedProfileImage(uid, data.bannerUrl));
+    }
+
+    function changedProfileImagesAreOwned(uid) {
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      return (!changedKeys.hasAny(['avatarUrl'])
+          || !request.resource.data.keys().hasAny(['avatarUrl'])
+          || validOwnedProfileImage(uid, request.resource.data.avatarUrl))
+        && (!changedKeys.hasAny(['bannerUrl'])
+          || !request.resource.data.keys().hasAny(['bannerUrl'])
+          || validOwnedProfileImage(uid, request.resource.data.bannerUrl));
     }
 
     function canReadCreatorContent(uid) {
@@ -239,11 +266,13 @@ service cloud.firestore {
       allow list: if false;
       allow create: if owns(uid)
         && validUserProfile(uid)
+        && validOwnedProfileImages(uid, request.resource.data)
         && getAfter(
           /databases/$(database)/documents/usernames/$(request.resource.data.usernameNormalized)
         ).data.uid == uid;
       allow update: if owns(uid)
         && validUserProfile(uid)
+        && changedProfileImagesAreOwned(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'displayName',
           'username',
@@ -358,6 +387,12 @@ service cloud.firestore {
             /databases/$(database)/documents/users/$(resource.data.uid)
           ).data.usernameNormalized != username
         );
+    }
+
+    // Let an account enumerate only its own follow edges for cleanup.
+    match /{path=**}/followers/{followerId} {
+      allow list: if signedIn()
+        && resource.data.get('followerUid', '') == request.auth.uid;
     }
 
     match /posts/{postId} {

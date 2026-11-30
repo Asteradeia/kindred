@@ -42,6 +42,7 @@ import {
   uploadString,
 } from "firebase/storage";
 import { storage } from "@/lib/firebase";
+import { isSupportedImageFile } from "@/lib/storage";
 const suggestedCreators = [
   { name: "Moss & Moon", username: "@mossandmoon", letter: "M", color: "#e3eadc" },
   { name: "PaperCrow", username: "@papercrow", letter: "P", color: "#f0dfe8" },
@@ -215,13 +216,8 @@ function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
 
   if (!file) return;
 
-  if (!file.type.startsWith("image/")) {
-    alert("Please select an image.");
-    return;
-  }
-
-  if (file.size > 5 * 1024 * 1024) {
-    alert("Image must be smaller than 5MB.");
+  if (!isSupportedImageFile(file)) {
+    alert("Choose a PNG, JPEG, GIF, or WebP image smaller than 5 MB.");
     e.target.value = "";
     return;
   }
@@ -249,13 +245,8 @@ function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      setEditError("Please select an image.");
-      e.target.value = "";
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setEditError("Image must be smaller than 5MB.");
+    if (!isSupportedImageFile(file)) {
+      setEditError("Choose a PNG, JPEG, GIF, or WebP image smaller than 5 MB.");
       e.target.value = "";
       return;
     }
@@ -578,7 +569,7 @@ function toggleFollow(username: string) {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/gif,image/webp"
                       className="hidden"
                       onChange={handleImageUpload}
                     />
@@ -1080,7 +1071,7 @@ function toggleFollow(username: string) {
                 <input
                   ref={editFileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
                   className="hidden"
                   onChange={handleEditImageUpload}
                 />

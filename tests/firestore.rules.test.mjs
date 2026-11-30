@@ -8,6 +8,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   collection,
+  collectionGroup,
   deleteField,
   deleteDoc,
   doc,
@@ -20,7 +21,7 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { deleteObject, getBytes, ref, uploadBytes } from "firebase/storage";
+import { deleteObject, getBytes, listAll, ref, uploadBytes } from "firebase/storage";
 
 const projectId = "demo-kindred";
 const notificationPreferences = {
@@ -279,6 +280,15 @@ test("public follows are immediate and private requests cannot impersonate anoth
     status: "following",
     createdAt: new Date(),
   }));
+  const outgoingFollows = await getDocs(query(
+    collectionGroup(follower, "followers"),
+    where("followerUid", "==", "attacker"),
+  ));
+  assert.equal(outgoingFollows.size, 1);
+  await assertFails(getDocs(query(
+    collectionGroup(testEnv.authenticatedContext("publicUser").firestore(), "followers"),
+    where("followerUid", "==", "attacker"),
+  )));
   await assertFails(setDoc(
     doc(follower, "users", "publicUser", "followers", "privateUser"),
     { followerUid: "privateUser", status: "following", createdAt: new Date() },
@@ -315,12 +325,25 @@ test("dashboard preferences are private and limited to supported widgets", async
   await assertFails(setDoc(ownerRef, { ...preferences, wideWidgetIds: ["orders"] }));
 });
 
-test("profile image URLs are optional HTTPS URLs within the size limit", async () => {
+test("new profile images use owned Storage paths while unchanged legacy URLs remain readable", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const userRef = doc(owner, "users", "publicUser");
+  const legacyUrl = "https://firebasestorage.googleapis.com/v0/b/demo-kindred/o/avatar.png";
 
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), "users", "publicUser"), {
+      avatarUrl: legacyUrl,
+    });
+  });
+  await assertSucceeds(updateDoc(userRef, { about: "Updated without replacing the legacy image." }));
+  await assertFails(updateDoc(userRef, {
+    avatarUrl: "https://firebasestorage.googleapis.com/v0/b/demo-kindred/o/new-avatar.png",
+  }));
   await assertSucceeds(updateDoc(userRef, {
-    avatarUrl: "https://firebasestorage.googleapis.com/v0/b/demo-kindred/o/avatar.png",
+    avatarUrl: "users/publicUser/profile/avatar-1.png",
+  }));
+  await assertFails(updateDoc(userRef, {
+    avatarUrl: "users/attacker/profile/avatar-1.png",
   }));
   await assertSucceeds(updateDoc(userRef, { bannerUrl: null }));
   await assertFails(updateDoc(userRef, { avatarUrl: "http://example.test/avatar.png" }));
@@ -501,12 +524,39 @@ test("comment writes bind display name and username to the authenticated profile
 
 test("account content cleanup can delete only the signed-in user's documents", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
-  const [ownedPosts, ownedComments] = await Promise.all([
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore();
+    await setDoc(doc(database, "users", "publicUser", "portfolio", "portfolio-piece"), {
+      title: "Portfolio piece",
+      imagePath: "users/publicUser/portfolio/portfolio-piece",
+      createdAt: new Date(),
+    });
+    await setDoc(doc(database, "users", "publicUser", "followers", "trustedFollower"), {
+      followerUid: "trustedFollower",
+      status: "following",
+      createdAt: new Date(),
+    });
+  });
+  const [ownedPosts, ownedComments, ownedPortfolio, ownedFollowers] = await Promise.all([
     getDocs(query(collection(owner, "posts"), where("authorUid", "==", "publicUser"))),
     getDocs(query(collection(owner, "comments"), where("authorUid", "==", "publicUser"))),
+    getDocs(collection(owner, "users", "publicUser", "portfolio")),
+    getDocs(collection(owner, "users", "publicUser", "followers")),
   ]);
+  await assertFails(deleteDoc(doc(
+    testEnv.authenticatedContext("attacker").firestore(),
+    "users",
+    "publicUser",
+    "portfolio",
+    "portfolio-piece",
+  )));
   const batch = writeBatch(owner);
-  [...ownedPosts.docs, ...ownedComments.docs].forEach((document) => {
+  [
+    ...ownedPosts.docs,
+    ...ownedComments.docs,
+    ...ownedPortfolio.docs,
+    ...ownedFollowers.docs,
+  ].forEach((document) => {
     batch.delete(document.ref);
   });
 
@@ -517,10 +567,12 @@ test("account content cleanup can delete only the signed-in user's documents", a
     assert.equal((await getDoc(doc(database, "comments", "foreign-comment"))).exists(), true);
     assert.equal((await getDoc(doc(database, "posts", "owned-post"))).exists(), false);
     assert.equal((await getDoc(doc(database, "comments", "owned-comment"))).exists(), false);
+    assert.equal((await getDoc(doc(database, "users", "publicUser", "portfolio", "portfolio-piece"))).exists(), false);
+    assert.equal((await getDoc(doc(database, "users", "publicUser", "followers", "trustedFollower"))).exists(), false);
   });
 });
 
-test("storage uploads are owner-only, image-only, and limited to five megabytes", async () => {
+test("storage uploads are owner-only, allowlisted image formats, and limited to five megabytes", async () => {
   const owner = testEnv.authenticatedContext("publicUser").storage();
   const otherUser = testEnv.authenticatedContext("attacker").storage();
   const image = new Uint8Array([137, 80, 78, 71]);
@@ -542,32 +594,126 @@ test("storage uploads are owner-only, image-only, and limited to five megabytes"
     }),
   );
   await assertFails(
+    uploadBytes(ref(owner, "users/publicUser/posts/vector.svg"), image, {
+      contentType: "image/svg+xml",
+    }),
+  );
+  await assertFails(
     uploadBytes(
       ref(owner, "users/publicUser/posts/too-large.png"),
       new Uint8Array(5 * 1024 * 1024 + 1),
       { contentType: "image/png" },
     ),
   );
+  const protectedFolders = [
+    "users/publicUser/profile/avatar.png",
+    "users/publicUser/portfolio/piece-1.png",
+    "users/publicUser/products/product-1/image.png",
+    "users/publicUser/requests/request-1/reference.png",
+  ];
+  for (const path of protectedFolders) {
+    await uploadBytes(ref(owner, path), image, { contentType: "image/png" });
+    await assertFails(deleteObject(ref(otherUser, path)));
+    await assertSucceeds(deleteObject(ref(owner, path)));
+  }
+  await assertSucceeds(listAll(ref(owner, "users/publicUser")));
+  await assertFails(listAll(ref(otherUser, "users/publicUser")));
   await assertFails(
     deleteObject(ref(otherUser, "users/publicUser/posts/image.png")),
   );
   await assertSucceeds(deleteObject(ownerImage));
 });
 
-test("private profile and post images require creator or accepted-follower access", async () => {
+test("legacy request reference images are readable only by their owner", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").storage();
+  const stranger = testEnv.authenticatedContext("attacker").storage();
+  const visitor = testEnv.unauthenticatedContext().storage();
+  const imagePath = "users/publicUser/requests/request-1/reference.png";
+  const imageRef = ref(owner, imagePath);
+
+  await uploadBytes(imageRef, new Uint8Array([137, 80, 78, 71]), {
+    contentType: "image/png",
+  });
+  await assertSucceeds(getBytes(imageRef));
+  await assertFails(getBytes(ref(stranger, imagePath)));
+  await assertFails(getBytes(ref(visitor, imagePath)));
+});
+
+test("private profile, portfolio, and post images require creator or accepted-follower access", async () => {
   const creator = testEnv.authenticatedContext("privateUser").storage();
+  const creatorFirestore = testEnv.authenticatedContext("privateUser").firestore();
   const stranger = testEnv.unauthenticatedContext().storage();
   const follower = testEnv.authenticatedContext("trustedFollower").storage();
+  const followerFirestore = testEnv.authenticatedContext("trustedFollower").firestore();
   const image = new Uint8Array([137, 80, 78, 71]);
   const profileImage = ref(creator, "users/privateUser/profile/avatar.png");
+  const portfolioImage = ref(creator, "users/privateUser/portfolio/piece-1");
   const postImage = ref(creator, "users/privateUser/posts/private-post");
+  const followerRecord = doc(
+    followerFirestore,
+    "users",
+    "privateUser",
+    "followers",
+    "trustedFollower",
+  );
 
   await uploadBytes(profileImage, image, { contentType: "image/png" });
+  await uploadBytes(portfolioImage, image, { contentType: "image/png" });
   await uploadBytes(postImage, image, { contentType: "image/png" });
   await assertFails(getBytes(ref(stranger, "users/privateUser/profile/avatar.png")));
+  await assertFails(getBytes(ref(stranger, "users/privateUser/portfolio/piece-1")));
   await assertFails(getBytes(ref(stranger, "users/privateUser/posts/private-post")));
   await assertSucceeds(getBytes(ref(follower, "users/privateUser/profile/avatar.png")));
+  await assertSucceeds(getBytes(ref(follower, "users/privateUser/portfolio/piece-1")));
   await assertSucceeds(getBytes(ref(follower, "users/privateUser/posts/private-post")));
+
+  await assertSucceeds(deleteDoc(followerRecord));
+  await assertFails(getBytes(ref(follower, "users/privateUser/profile/avatar.png")));
+  await assertFails(getBytes(ref(follower, "users/privateUser/portfolio/piece-1")));
+  await assertFails(getBytes(ref(follower, "users/privateUser/posts/private-post")));
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(
+      doc(context.firestore(), "users", "privateUser", "followers", "trustedFollower"),
+      { followerUid: "trustedFollower", status: "following", createdAt: new Date() },
+    );
+  });
+  await assertSucceeds(getBytes(ref(follower, "users/privateUser/profile/avatar.png")));
+  await assertSucceeds(deleteDoc(doc(creatorFirestore, "users", "privateUser")));
+  await assertFails(getBytes(ref(follower, "users/privateUser/profile/avatar.png")));
+  await assertFails(getBytes(ref(follower, "users/privateUser/portfolio/piece-1")));
+  await assertFails(getBytes(ref(follower, "users/privateUser/posts/private-post")));
+});
+
+test("making a creator and post private immediately protects their images", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").firestore();
+  const visitor = testEnv.unauthenticatedContext().storage();
+  const profileImage = ref(
+    testEnv.authenticatedContext("publicUser").storage(),
+    "users/publicUser/profile/avatar.png",
+  );
+  const postImage = ref(
+    testEnv.authenticatedContext("publicUser").storage(),
+    "users/publicUser/posts/owned-post",
+  );
+
+  await uploadBytes(profileImage, new Uint8Array([137, 80, 78, 71]), {
+    contentType: "image/png",
+  });
+  await uploadBytes(postImage, new Uint8Array([137, 80, 78, 71]), {
+    contentType: "image/png",
+  });
+  await assertSucceeds(getBytes(ref(visitor, "users/publicUser/profile/avatar.png")));
+  await assertSucceeds(getBytes(ref(visitor, "users/publicUser/posts/owned-post")));
+
+  await assertSucceeds(updateDoc(doc(owner, "posts", "owned-post"), {
+    visibility: "private",
+  }));
+  await assertFails(getBytes(ref(visitor, "users/publicUser/posts/owned-post")));
+  await assertSucceeds(updateDoc(doc(owner, "users", "publicUser"), {
+    profileVisibility: "private",
+  }));
+  await assertFails(getBytes(ref(visitor, "users/publicUser/profile/avatar.png")));
 });
 
 test("commission listings are owner-managed and drafts stay private", async () => {
