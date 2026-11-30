@@ -178,6 +178,18 @@ export async function getCreatorCommissionListings(
   return snapshot.docs.map((item) => parseListing(item.id, item.data()));
 }
 
+/** Public creator pages only request records that are explicitly published. */
+export async function getPublishedCommissionListingsForCreator(
+  creatorUid: string,
+): Promise<CommissionListing[]> {
+  const snapshot = await getDocs(query(
+    collection(db, "commissionListings"),
+    where("creatorUid", "==", creatorUid),
+    where("status", "==", "published"),
+  ));
+  return snapshot.docs.map((item) => parseListing(item.id, item.data()));
+}
+
 export async function getCommissionListing(
   listingId: string,
 ): Promise<CommissionListing | null> {

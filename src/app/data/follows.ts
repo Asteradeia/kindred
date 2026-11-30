@@ -1,9 +1,11 @@
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   query,
   serverTimestamp,
   setDoc,
@@ -18,6 +20,31 @@ export type FollowStatus = "none" | "pending" | "following";
 export interface PendingFollowRequest {
   followerUid: string;
   createdAt: Timestamp | null;
+}
+
+export interface FollowCounts {
+  followers: number;
+  following: number;
+}
+
+/** Uses Firestore aggregation queries so counts do not download each follow record. */
+export async function getFollowCounts(uid: string): Promise<FollowCounts> {
+  const [followers, following] = await Promise.all([
+    getCountFromServer(query(
+      collection(db, "users", uid, "followers"),
+      where("status", "==", "following"),
+    )),
+    getCountFromServer(query(
+      collectionGroup(db, "followers"),
+      where("followerUid", "==", uid),
+      where("status", "==", "following"),
+    )),
+  ]);
+
+  return {
+    followers: followers.data().count,
+    following: following.data().count,
+  };
 }
 
 function followRef(creatorUid: string, followerUid: string) {

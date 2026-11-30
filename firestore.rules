@@ -326,7 +326,9 @@ service cloud.firestore {
       }
       match /followers/{followerUid} {
         allow get: if owns(uid) || owns(followerUid);
-        allow list: if owns(uid);
+        allow list: if owns(uid)
+          || ((profileIsPublic(uid) || acceptedFollower(uid))
+            && resource.data.status == 'following');
         allow create: if owns(followerUid)
           && followerUid != uid
           && validFollowRecord(followerUid)
