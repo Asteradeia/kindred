@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { KindredPost } from "@/app/data/posts";
 import { getPosts, getPostsForCreator, subscribeToCreatorPosts, subscribeToPosts } from "@/app/lib/sharedPosts";
 import {
@@ -12,6 +12,10 @@ import {
   subscribeToFollows,
 } from "@/app/lib/follows";
 import { getUserProfileByUsername } from "@/app/data/userProfiles";
+import {
+  getPublishedCommissionListingsForCreator,
+  type CommissionListing,
+} from "@/app/data/commissionData";
 import SecureStorageImage from "@/components/SecureStorageImage";
 import {
   addCreatorPortfolioItem,
@@ -23,6 +27,7 @@ import {
   cancelFollowRequest,
   followCreator,
   getFollowStatus as readFollowStatus,
+  getFollowCounts,
   unfollowCreator,
   type FollowStatus,
 } from "@/app/data/follows";
@@ -151,17 +156,16 @@ function CreatorProfileContent() {
     | undefined;
   const [creatorLookup, setCreatorLookup] =
     useState<CreatorLookupState | null>(null);
-  const creator =
-    staticCreator ??
-    (creatorLookup?.username === username ? creatorLookup.creator : undefined);
+  const [profileRetry, setProfileRetry] = useState(0);
+  const creator = creatorLookup?.username === username
+    ? creatorLookup.status === "found"
+      ? creatorLookup.creator
+      : creatorLookup.status === "not-found" ? staticCreator ?? null : undefined
+    : undefined;
   const isLoadingRegisteredProfile =
-    !staticCreator && creatorLookup?.username !== username;
+    creatorLookup?.username !== username;
 
   useEffect(() => {
-    if (staticCreator) {
-      return;
-    }
-
     let cancelled = false;
     void getUserProfileByUsername(username, user?.uid)
       .then((profile) => {
@@ -210,7 +214,7 @@ function CreatorProfileContent() {
     return () => {
       cancelled = true;
     };
-  }, [staticCreator, user?.uid, username]);
+  }, [profileRetry, user?.uid, username]);
 
   const [followingLocal, setFollowingLocal] = useState(false);
   const [loadedFollowState, setLoadedFollowState] = useState<{
@@ -223,7 +227,29 @@ function CreatorProfileContent() {
     creatorUid: string | null;
     message: string;
   } | null>(null);
-  const followingCount = creator?.following ?? 0;
+  const [followCounts, setFollowCounts] = useState<{
+    uid: string;
+    followers: number;
+    following: number;
+  } | null>(null);
+  const [countsLoading, setCountsLoading] = useState(true);
+  const [countsError, setCountsError] = useState("");
+  const [commissionState, setCommissionState] = useState<{
+    uid: string;
+    listings: CommissionListing[];
+  } | null>(null);
+  const [commissionsLoading, setCommissionsLoading] = useState(true);
+  const [commissionsError, setCommissionsError] = useState("");
+  const [commissionsRetry, setCommissionsRetry] = useState(0);
+  const followingCount = creator?.uid
+    ? followCounts?.uid === creator.uid ? followCounts.following : null
+    : creator?.following ?? 0;
+  const followersCount = creator?.uid
+    ? followCounts?.uid === creator.uid ? followCounts.followers : null
+    : creator?.followers ?? 0;
+  const commissionListings = creator?.uid
+    ? commissionState?.uid === creator.uid ? commissionState.listings : []
+    : creator?.commissions ?? [];
   const isOwnProfile = Boolean(creator?.uid && creator.uid === user?.uid);
   const followStatus: FollowStatus | "loading" = creator?.uid && user?.uid && !isOwnProfile
     ? loadedFollowState?.creatorUid === creator.uid && loadedFollowState.followerUid === user.uid
@@ -239,6 +265,57 @@ function CreatorProfileContent() {
     !isOwnProfile &&
     followStatus !== "following",
   );
+
+  const refreshFollowCounts = useCallback(async (uid: string) => {
+    try {
+      const counts = await getFollowCounts(uid);
+      setFollowCounts({ uid, ...counts });
+      setCountsError("");
+    } catch (error: unknown) {
+      console.error("Could not load creator follow counts:", error);
+      setCountsError("We couldn't load follow counts. Please try again.");
+    } finally {
+      setCountsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!creator?.uid || isPrivatePreview) return;
+    // This starts an async Firestore read; state changes only after the request settles.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshFollowCounts(creator.uid);
+    const uid = creator.uid;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refreshFollowCounts(uid);
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [creator?.uid, isPrivatePreview, refreshFollowCounts]);
+
+  useEffect(() => {
+    if (!creator?.uid || isPrivatePreview) return;
+    const uid = creator.uid;
+    let cancelled = false;
+    void getPublishedCommissionListingsForCreator(uid)
+      .then((listings) => {
+        if (!cancelled) {
+          setCommissionState({ uid, listings });
+          setCommissionsError("");
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load creator commission listings:", error);
+        if (!cancelled) setCommissionsError("We couldn't load commissions. Please try again.");
+      })
+      .finally(() => {
+        if (!cancelled) setCommissionsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [creator?.uid, isPrivatePreview, commissionsRetry]);
   const isFollowing = creator?.uid
     ? followStatus === "following"
     : followingLocal;
@@ -306,6 +383,7 @@ function CreatorProfileContent() {
         const status = await followCreator(creator.uid, user.uid);
         setLoadedFollowState({ creatorUid: creator.uid, followerUid: user.uid, status });
       }
+      await refreshFollowCounts(creator.uid);
     } catch (error: unknown) {
       console.error("Could not update creator follow:", error);
       setFollowErrorState({
@@ -321,6 +399,9 @@ function CreatorProfileContent() {
 
   const [activeTab, setActiveTab] = useState("Posts");
   const [allPosts, setAllPosts] = useState<KindredPost[]>([]);
+  const [postsLoading, setPostsLoading] = useState(false);
+  const [postsError, setPostsError] = useState("");
+  const [postsRetry, setPostsRetry] = useState(0);
   const [portfolioState, setPortfolioState] = useState<{
     uid: string;
     items: CreatorPortfolioItem[];
@@ -331,7 +412,11 @@ function CreatorProfileContent() {
   const [portfolioTitle, setPortfolioTitle] = useState("");
   const [portfolioBusy, setPortfolioBusy] = useState(false);
   const [portfolioError, setPortfolioError] = useState("");
+  const [portfolioLoading, setPortfolioLoading] = useState(true);
+  const [portfolioRetry, setPortfolioRetry] = useState(0);
   const portfolioFileRef = useRef<HTMLInputElement>(null);
+  const creatorPortfolioLoading = Boolean(creator?.uid && (portfolioLoading || portfolioState?.uid !== creator.uid));
+  const creatorCommissionsLoading = Boolean(creator?.uid && (commissionsLoading || commissionState?.uid !== creator.uid));
 
   useEffect(() => {
     if (!creator?.uid || isPrivatePreview) return;
@@ -339,18 +424,24 @@ function CreatorProfileContent() {
     let cancelled = false;
     void getCreatorPortfolio(creatorUid)
       .then((items) => {
-        if (!cancelled) setPortfolioState({ uid: creatorUid, items });
+        if (!cancelled) {
+          setPortfolioState({ uid: creatorUid, items });
+          setPortfolioError("");
+        }
       })
       .catch((error: unknown) => {
         console.error("Could not load creator portfolio:", error);
         if (!cancelled) {
           setPortfolioError("We couldn't load this portfolio. Please try again.");
         }
+      })
+      .finally(() => {
+        if (!cancelled) setPortfolioLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [creator?.uid, isPrivatePreview]);
+  }, [creator?.uid, isPrivatePreview, portfolioRetry]);
 
   async function handleAddPortfolioItem(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -407,10 +498,17 @@ function CreatorProfileContent() {
         : getPosts().then((posts) => posts.filter((post) =>
             post.username?.trim().toLowerCase() === username.trim().toLowerCase(),
           ));
+      setPostsLoading(true);
+      setPostsError("");
       void loadPosts
-        .then(setAllPosts)
+        .then((posts) => {
+          setAllPosts(posts);
+          setPostsLoading(false);
+        })
         .catch((error: unknown) => {
           console.error("Could not load Kindred posts:", error);
+          setPostsError("We couldn't load these posts. Please try again.");
+          setPostsLoading(false);
         });
     };
     queueMicrotask(refreshPosts);
@@ -419,7 +517,7 @@ function CreatorProfileContent() {
       ? subscribeToCreatorPosts(creator.uid, refreshPosts)
       : subscribeToPosts(refreshPosts);
     return unsubscribe;
-  }, [creator, isPrivatePreview, username]);
+  }, [creator, isPrivatePreview, username, postsRetry]);
 
   const creatorPosts = isPrivatePreview
     ? []
@@ -447,6 +545,7 @@ function CreatorProfileContent() {
         role="alert"
       >
         We couldn&apos;t load this profile. Please refresh the page to try again.
+        <button type="button" className="ml-2 underline" onClick={() => setProfileRetry((value) => value + 1)}>Retry</button>
       </main>
     );
   }
@@ -584,9 +683,10 @@ function CreatorProfileContent() {
 
           {/* Stats */}
    <div className="mt-8 flex flex-wrap gap-8 text-sm">
-  <p><strong>{creatorPosts.length}</strong> posts</p>
-  <p><strong>{creator.followers}</strong> followers</p>
-  <p><strong>{followingCount}</strong> following</p>
+  <p><strong>{isPrivatePreview ? "Private" : creatorPosts.length}</strong> posts</p>
+  <p><strong>{isPrivatePreview ? "Private" : followersCount ?? (countsLoading ? "…" : "—")}</strong> followers</p>
+  <p><strong>{isPrivatePreview ? "Private" : followingCount ?? (countsLoading ? "…" : "—")}</strong> following</p>
+  {countsError && !isPrivatePreview && <p className="basis-full text-red-700" role="alert">{countsError} <button type="button" className="underline" onClick={() => { setCountsLoading(true); if (creator.uid) void refreshFollowCounts(creator.uid); }}>Retry</button></p>}
 </div>
         </section>
 
@@ -621,7 +721,11 @@ Follow this creator to request access to their private profile.
         {/* Tab content */}
         {activeTab === "Posts" && (
   <div>
-    {creatorPosts.length === 0 ? (
+    {postsLoading && creatorPosts.length === 0 ? (
+      <p className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]" role="status">Loading posts…</p>
+    ) : postsError && creatorPosts.length === 0 ? (
+      <p className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-red-700" role="alert">{postsError} <button type="button" className="underline" onClick={() => setPostsRetry((value) => value + 1)}>Retry</button></p>
+    ) : creatorPosts.length === 0 ? (
       <div className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center">
         <span className="text-4xl text-[#b69ac8]">✧</span>
 
@@ -658,7 +762,7 @@ Follow this creator to request access to their private profile.
 
             {post.image && (
               <div className="mt-4 overflow-hidden rounded-2xl">
-                <img
+                <SecureStorageImage
                   src={post.image}
                   alt="Post attachment"
                   className="max-h-[500px] w-full object-contain"
@@ -731,8 +835,10 @@ Follow this creator to request access to their private profile.
                   </button>
                 </form>
               )}
-              {portfolioError && <p role="alert" className="mb-4 text-sm text-red-700">{portfolioError}</p>}
-              {portfolioItems.length > 0 ? (
+              {portfolioError && <p role="alert" className="mb-4 text-sm text-red-700">{portfolioError} <button type="button" className="underline" onClick={() => { setPortfolioLoading(true); setPortfolioRetry((value) => value + 1); }}>Retry</button></p>}
+              {creatorPortfolioLoading && portfolioItems.length === 0 ? (
+                <p className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]" role="status">Loading portfolio…</p>
+              ) : portfolioItems.length > 0 ? (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {portfolioItems.map((item) => (
                     <article key={item.id} className="overflow-hidden rounded-3xl border border-[#e9e3eb] bg-white">
@@ -806,35 +912,39 @@ Follow this creator to request access to their private profile.
                 </div>
               </div>
 
-              {creator.commissions.length === 0 ? (
+              {commissionsError && <p className="mb-4 text-sm text-red-700" role="alert">{commissionsError} <button type="button" className="underline" onClick={() => { setCommissionsLoading(true); setCommissionsRetry((value) => value + 1); }}>Retry</button></p>}
+              {creatorCommissionsLoading && commissionListings.length === 0 ? (
+                <p className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]" role="status">Loading commissions…</p>
+              ) : commissionListings.length === 0 ? (
                 <div className="rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]">
                   No commission listings yet.
                 </div>
               ) : (
                 <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                  {creator.commissions.map((commission) => (
+                  {commissionListings.map((commission) => (
                     <article
                       key={commission.id}
                       className="overflow-hidden rounded-3xl border border-[#e9e3eb] bg-white"
                     >
-                      <div
-                        style={{ backgroundColor: creator.color }}
-                        className="flex h-44 items-center justify-center font-serif text-6xl text-[#9277a8]"
-                      >
-                        ✿
+                      <div style={{ backgroundColor: creator.color }} className="relative flex h-44 items-center justify-center font-serif text-6xl text-[#9277a8]">
+                        {"coverImagePath" in commission && commission.coverImagePath ? <SecureStorageImage src={commission.coverImagePath} alt={commission.title} className="absolute inset-0 h-full w-full object-cover" /> : "✿"}
                       </div>
 
                       <div className="p-5">
                         <span className="text-xs text-[#9277a8]">{commission.category}</span>
                         <h3 className="mt-2 font-serif text-xl">{commission.title}</h3>
+                        <p className="mt-2 line-clamp-3 text-sm text-[#827a89]">{"description" in commission ? commission.description : ""}</p>
                         <div className="mt-5 flex items-center justify-between">
-                          <span className="font-semibold text-[#59406f]">From €{commission.price}</span>
-                          <a
+                          <span className="font-semibold text-[#59406f]">{"priceType" in commission ? commission.priceType === "customQuote" ? "Custom quote" : `${commission.priceType === "starting" ? "From " : ""}€${commission.startingPrice ?? 0}` : `From €${commission.price}`}</span>
+                          <span className="text-xs text-[#827a89]">{"availability" in commission ? commission.availability === "open" ? "Open" : commission.availability === "paused" ? "Paused" : "Closed" : "Open"}</span>
+                        </div>
+                        <div className="mt-4">
+                          <Link
                             href={`/commissions/${commission.id}`}
                             className="rounded-full bg-[#75558c] px-5 py-2.5 text-sm text-white hover:bg-[#59406f]"
                           >
                             View details →
-                          </a>
+                          </Link>
                         </div>
                       </div>
                     </article>

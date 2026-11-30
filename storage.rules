@@ -44,6 +44,15 @@ service firebase.storage {
       return owns(uid) || profileIsPublic(uid) || acceptedFollower(uid);
     }
 
+    function canReadPublishedCommissionImage(uid, listingId) {
+      let listingPath = /databases/(default)/documents/commissionListings/$(listingId);
+      return owns(uid)
+        || (firestore.exists(listingPath)
+          && firestore.get(listingPath).data.creatorUid == uid
+          && firestore.get(listingPath).data.status == 'published'
+          && canReadProfileContent(uid));
+    }
+
     function canAccessCommissionRequest(requestId) {
       return signedIn()
         && firestore.exists(/databases/(default)/documents/commissionRequests/$(requestId))
@@ -68,6 +77,13 @@ service firebase.storage {
     // Creator portfolio images
     match /users/{uid}/portfolio/{fileName} {
       allow read: if canReadProfileContent(uid);
+      allow create, update: if owns(uid) && validImage();
+      allow delete: if owns(uid);
+    }
+
+    // Published commission cover media uses this path and the same profile privacy gate.
+    match /users/{uid}/commission-listings/{listingId}/{fileName} {
+      allow read: if canReadPublishedCommissionImage(uid, listingId);
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }

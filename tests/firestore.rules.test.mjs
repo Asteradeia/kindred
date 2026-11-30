@@ -14,6 +14,7 @@ import {
   doc,
   getDocs,
   getDoc,
+  getCountFromServer,
   query,
   runTransaction,
   setDoc,
@@ -285,10 +286,12 @@ test("public follows are immediate and private requests cannot impersonate anoth
     where("followerUid", "==", "attacker"),
   ));
   assert.equal(outgoingFollows.size, 1);
-  await assertFails(getDocs(query(
+  const publicFollowing = await assertSucceeds(getDocs(query(
     collectionGroup(testEnv.authenticatedContext("publicUser").firestore(), "followers"),
     where("followerUid", "==", "attacker"),
+    where("status", "==", "following"),
   )));
+  assert.equal(publicFollowing.size, 1);
   await assertFails(setDoc(
     doc(follower, "users", "publicUser", "followers", "privateUser"),
     { followerUid: "privateUser", status: "following", createdAt: new Date() },
@@ -297,6 +300,73 @@ test("public follows are immediate and private requests cannot impersonate anoth
     doc(follower, "users", "publicUser", "followers", "attacker"),
     { followerUid: "attacker", status: "pending", createdAt: new Date() },
   ));
+});
+
+test("follow counts can aggregate active relationships without exposing pending follows", async () => {
+  const publicCreator = testEnv.authenticatedContext("publicUser").firestore();
+  const publicVisitor = testEnv.unauthenticatedContext().firestore();
+  const requester = testEnv.authenticatedContext("attacker").firestore();
+  const privateCreator = testEnv.authenticatedContext("privateUser").firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore();
+    await setDoc(doc(database, "users", "publicUser", "followers", "attacker"), {
+      followerUid: "attacker", status: "following", createdAt: new Date(),
+    });
+    await setDoc(doc(database, "users", "publicUser", "followers", "privateUser"), {
+      followerUid: "privateUser", status: "pending", createdAt: new Date(),
+    });
+    await setDoc(doc(database, "users", "attacker", "followers", "publicUser"), {
+      followerUid: "publicUser", status: "following", createdAt: new Date(),
+    });
+    await setDoc(doc(database, "users", "privateUser", "followers", "attacker"), {
+      followerUid: "attacker", status: "following", createdAt: new Date(),
+    });
+  });
+
+  const publicFollowers = await assertSucceeds(getCountFromServer(query(
+    collection(publicVisitor, "users", "publicUser", "followers"),
+    where("status", "==", "following"),
+  )));
+  assert.equal(publicFollowers.data().count, 1);
+  const publicFollowing = await assertSucceeds(getCountFromServer(query(
+    collectionGroup(publicVisitor, "followers"),
+    where("followerUid", "==", "publicUser"),
+    where("status", "==", "following"),
+  )));
+  assert.equal(publicFollowing.data().count, 1);
+
+  await assertSucceeds(updateDoc(
+    doc(publicCreator, "users", "publicUser", "followers", "privateUser"),
+    { status: "following", updatedAt: new Date() },
+  ));
+  assert.equal((await assertSucceeds(getCountFromServer(query(
+    collection(publicVisitor, "users", "publicUser", "followers"),
+    where("status", "==", "following"),
+  )))).data().count, 2);
+  await assertSucceeds(deleteDoc(doc(
+    publicCreator, "users", "publicUser", "followers", "privateUser",
+  )));
+  assert.equal((await assertSucceeds(getCountFromServer(query(
+    collection(publicVisitor, "users", "publicUser", "followers"),
+    where("status", "==", "following"),
+  )))).data().count, 1);
+
+  const activeFollowing = await assertSucceeds(getCountFromServer(query(
+    collectionGroup(requester, "followers"),
+    where("followerUid", "==", "attacker"),
+    where("status", "==", "following"),
+  )));
+  assert.equal(activeFollowing.data().count, 2);
+
+  await assertFails(getCountFromServer(query(
+    collection(publicVisitor, "users", "privateUser", "followers"),
+    where("status", "==", "following"),
+  )));
+  await assertSucceeds(getCountFromServer(query(
+    collection(privateCreator, "users", "privateUser", "followers"),
+    where("status", "==", "following"),
+  )));
 });
 
 test("dashboard preferences are private and limited to supported widgets", async () => {
@@ -685,6 +755,72 @@ test("private profile, portfolio, and post images require creator or accepted-fo
   await assertFails(getBytes(ref(follower, "users/privateUser/posts/private-post")));
 });
 
+test("profile image access follows visibility changes and accepted-follower removal", async () => {
+  const creatorDb = testEnv.authenticatedContext("publicUser").firestore();
+  const creatorStorage = testEnv.authenticatedContext("publicUser").storage();
+  const followerDb = testEnv.authenticatedContext("trustedFollower").firestore();
+  const followerStorage = testEnv.authenticatedContext("trustedFollower").storage();
+  const strangerStorage = testEnv.unauthenticatedContext().storage();
+  const image = ref(creatorStorage, "users/publicUser/profile/avatar-privacy.png");
+
+  await uploadBytes(image, new Uint8Array([137, 80, 78, 71]), { contentType: "image/png" });
+  await assertSucceeds(getBytes(ref(strangerStorage, "users/publicUser/profile/avatar-privacy.png")));
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "private" }));
+  await assertFails(getBytes(ref(strangerStorage, "users/publicUser/profile/avatar-privacy.png")));
+
+  const followRef = doc(followerDb, "users", "publicUser", "followers", "trustedFollower");
+  await assertSucceeds(setDoc(followRef, {
+    followerUid: "trustedFollower", status: "pending", createdAt: new Date(),
+  }));
+  await assertSucceeds(updateDoc(
+    doc(creatorDb, "users", "publicUser", "followers", "trustedFollower"),
+    { status: "following", updatedAt: new Date() },
+  ));
+  await assertSucceeds(getBytes(ref(followerStorage, "users/publicUser/profile/avatar-privacy.png")));
+  await assertSucceeds(deleteDoc(followRef));
+  await assertFails(getBytes(ref(followerStorage, "users/publicUser/profile/avatar-privacy.png")));
+
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "public" }));
+  await assertSucceeds(getBytes(ref(strangerStorage, "users/publicUser/profile/avatar-privacy.png")));
+});
+
+test("commission cover images require a published listing and profile access", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").storage();
+  const stranger = testEnv.authenticatedContext("attacker").storage();
+  const privateCreator = testEnv.authenticatedContext("privateUser").storage();
+  const follower = testEnv.authenticatedContext("trustedFollower").storage();
+  const image = new Uint8Array([137, 80, 78, 71]);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const database = context.firestore();
+    await setDoc(doc(database, "commissionListings", "public-listing"), {
+      creatorUid: "publicUser", status: "published",
+    });
+    await setDoc(doc(database, "commissionListings", "draft-listing"), {
+      creatorUid: "publicUser", status: "draft",
+    });
+    await setDoc(doc(database, "commissionListings", "private-listing"), {
+      creatorUid: "privateUser", status: "published",
+    });
+    await setDoc(doc(database, "users", "privateUser", "followers", "trustedFollower"), {
+      followerUid: "trustedFollower", status: "following", createdAt: new Date(),
+    });
+  });
+
+  await assertSucceeds(uploadBytes(ref(owner, "users/publicUser/commission-listings/public-listing/cover.png"), image, { contentType: "image/png" }));
+  await assertSucceeds(getBytes(ref(stranger, "users/publicUser/commission-listings/public-listing/cover.png")));
+  await assertSucceeds(uploadBytes(ref(owner, "users/publicUser/commission-listings/draft-listing/draft.png"), image, { contentType: "image/png" }));
+  await assertFails(getBytes(ref(stranger, "users/publicUser/commission-listings/draft-listing/draft.png")));
+  await assertSucceeds(uploadBytes(ref(privateCreator, "users/privateUser/commission-listings/private-listing/cover.png"), image, { contentType: "image/png" }));
+  await assertFails(getBytes(ref(stranger, "users/privateUser/commission-listings/private-listing/cover.png")));
+  await assertSucceeds(getBytes(ref(follower, "users/privateUser/commission-listings/private-listing/cover.png")));
+  await assertSucceeds(deleteDoc(doc(
+    testEnv.authenticatedContext("trustedFollower").firestore(),
+    "users", "privateUser", "followers", "trustedFollower",
+  )));
+  await assertFails(getBytes(ref(follower, "users/privateUser/commission-listings/private-listing/cover.png")));
+});
+
 test("making a creator and post private immediately protects their images", async () => {
   const owner = testEnv.authenticatedContext("publicUser").firestore();
   const visitor = testEnv.unauthenticatedContext().storage();
@@ -752,6 +888,16 @@ test("commission listings are owner-managed and drafts stay private", async () =
     status: "published",
   }));
   await assertSucceeds(getDoc(doc(visitor, "commissionListings", "draft-1")));
+  await assertSucceeds(setDoc(doc(owner, "commissionListings", "draft-2"), {
+    ...listing,
+    title: "Unpublished option",
+  }));
+  const creatorListings = await assertSucceeds(getDocs(query(
+    collection(visitor, "commissionListings"),
+    where("creatorUid", "==", "publicUser"),
+    where("status", "==", "published"),
+  )));
+  assert.deepEqual(creatorListings.docs.map((item) => item.id), ["draft-1"]);
 });
 
 test("commission requests are private to their participants and creator-reviewed", async () => {

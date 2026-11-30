@@ -391,10 +391,12 @@ service cloud.firestore {
         );
     }
 
-    // Let an account enumerate only its own follow edges for cleanup.
+    // Let accounts count their own edges, and expose active follow edges only
+    // when the profile that owns the following relationship is readable.
     match /{path=**}/followers/{followerId} {
-      allow list: if signedIn()
-        && resource.data.get('followerUid', '') == request.auth.uid;
+      allow list: if owns(resource.data.get('followerUid', ''))
+        || (resource.data.get('status', '') == 'following'
+          && canReadProfileContent(resource.data.get('followerUid', '')));
     }
 
     match /posts/{postId} {
