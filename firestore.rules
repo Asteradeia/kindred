@@ -396,7 +396,9 @@ service cloud.firestore {
     match /{path=**}/followers/{followerId} {
       allow list: if owns(resource.data.get('followerUid', ''))
         || (resource.data.get('status', '') == 'following'
-          && canReadProfileContent(resource.data.get('followerUid', '')));
+          && (profileIsPublic(resource.data.get('followerUid', ''))
+            || acceptedFollower(resource.data.get('followerUid', ''))
+            || owns(resource.data.get('followerUid', ''))));
     }
 
     match /posts/{postId} {
