@@ -14,7 +14,6 @@ import {
   doc,
   getDocs,
   getDoc,
-  getCountFromServer,
   query,
   runTransaction,
   setDoc,
@@ -286,12 +285,11 @@ test("public follows are immediate and private requests cannot impersonate anoth
     where("followerUid", "==", "attacker"),
   ));
   assert.equal(outgoingFollows.size, 1);
-  const publicFollowing = await assertSucceeds(getDocs(query(
+  await assertFails(getDocs(query(
     collectionGroup(testEnv.authenticatedContext("publicUser").firestore(), "followers"),
     where("followerUid", "==", "attacker"),
     where("status", "==", "following"),
   )));
-  assert.equal(publicFollowing.size, 1);
   await assertFails(setDoc(
     doc(follower, "users", "publicUser", "followers", "privateUser"),
     { followerUid: "privateUser", status: "following", createdAt: new Date() },
@@ -302,11 +300,10 @@ test("public follows are immediate and private requests cannot impersonate anoth
   ));
 });
 
-test("follow counts can aggregate active relationships without exposing pending follows", async () => {
+test("individual follow records remain private while relationship owners retain access", async () => {
   const publicCreator = testEnv.authenticatedContext("publicUser").firestore();
-  const publicVisitor = testEnv.unauthenticatedContext().firestore();
-  const requester = testEnv.authenticatedContext("attacker").firestore();
-  const privateCreator = testEnv.authenticatedContext("privateUser").firestore();
+  const relationshipOwner = testEnv.authenticatedContext("attacker").firestore();
+  const stranger = testEnv.authenticatedContext("legacyUser").firestore();
 
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const database = context.firestore();
@@ -316,56 +313,31 @@ test("follow counts can aggregate active relationships without exposing pending 
     await setDoc(doc(database, "users", "publicUser", "followers", "privateUser"), {
       followerUid: "privateUser", status: "pending", createdAt: new Date(),
     });
-    await setDoc(doc(database, "users", "attacker", "followers", "publicUser"), {
-      followerUid: "publicUser", status: "following", createdAt: new Date(),
-    });
-    await setDoc(doc(database, "users", "privateUser", "followers", "attacker"), {
-      followerUid: "attacker", status: "following", createdAt: new Date(),
-    });
   });
 
-  const publicFollowers = await assertSucceeds(getCountFromServer(query(
-    collection(publicVisitor, "users", "publicUser", "followers"),
+  const ownList = await assertSucceeds(getDocs(query(
+    collection(publicCreator, "users", "publicUser", "followers"),
     where("status", "==", "following"),
   )));
-  assert.equal(publicFollowers.data().count, 1);
-  const publicFollowing = await assertSucceeds(getCountFromServer(query(
-    collectionGroup(publicVisitor, "followers"),
-    where("followerUid", "==", "publicUser"),
+  assert.equal(ownList.size, 1);
+  await assertFails(getDocs(query(
+    collection(stranger, "users", "publicUser", "followers"),
     where("status", "==", "following"),
   )));
-  assert.equal(publicFollowing.data().count, 1);
-
-  await assertSucceeds(updateDoc(
-    doc(publicCreator, "users", "publicUser", "followers", "privateUser"),
-    { status: "following", updatedAt: new Date() },
-  ));
-  assert.equal((await assertSucceeds(getCountFromServer(query(
-    collection(publicVisitor, "users", "publicUser", "followers"),
-    where("status", "==", "following"),
-  )))).data().count, 2);
-  await assertSucceeds(deleteDoc(doc(
-    publicCreator, "users", "publicUser", "followers", "privateUser",
+  await assertSucceeds(getDoc(doc(
+    relationshipOwner, "users", "publicUser", "followers", "attacker",
   )));
-  assert.equal((await assertSucceeds(getCountFromServer(query(
-    collection(publicVisitor, "users", "publicUser", "followers"),
-    where("status", "==", "following"),
-  )))).data().count, 1);
-
-  const activeFollowing = await assertSucceeds(getCountFromServer(query(
-    collectionGroup(requester, "followers"),
+  await assertFails(getDoc(doc(
+    stranger, "users", "publicUser", "followers", "attacker",
+  )));
+  const outgoingEdges = await assertSucceeds(getDocs(query(
+    collectionGroup(relationshipOwner, "followers"),
     where("followerUid", "==", "attacker"),
-    where("status", "==", "following"),
   )));
-  assert.equal(activeFollowing.data().count, 2);
-
-  await assertFails(getCountFromServer(query(
-    collection(publicVisitor, "users", "privateUser", "followers"),
-    where("status", "==", "following"),
-  )));
-  await assertSucceeds(getCountFromServer(query(
-    collection(privateCreator, "users", "privateUser", "followers"),
-    where("status", "==", "following"),
+  assert.equal(outgoingEdges.size, 1);
+  await assertFails(getDocs(query(
+    collectionGroup(stranger, "followers"),
+    where("followerUid", "==", "attacker"),
   )));
 });
 

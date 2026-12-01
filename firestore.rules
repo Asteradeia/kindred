@@ -326,9 +326,7 @@ service cloud.firestore {
       }
       match /followers/{followerUid} {
         allow get: if owns(uid) || owns(followerUid);
-        allow list: if owns(uid)
-          || ((profileIsPublic(uid) || acceptedFollower(uid))
-            && resource.data.status == 'following');
+        allow list: if owns(uid);
         allow create: if owns(followerUid)
           && followerUid != uid
           && validFollowRecord(followerUid)
@@ -391,14 +389,9 @@ service cloud.firestore {
         );
     }
 
-    // Let accounts count their own edges, and expose active follow edges only
-    // when the profile that owns the following relationship is readable.
+    // Let accounts enumerate only their own outgoing edges for cleanup.
     match /{path=**}/followers/{followerId} {
-      allow list: if owns(resource.data.get('followerUid', ''))
-        || (resource.data.get('status', '') == 'following'
-          && (profileIsPublic(resource.data.get('followerUid', ''))
-            || acceptedFollower(resource.data.get('followerUid', ''))
-            || owns(resource.data.get('followerUid', ''))));
+      allow list: if owns(resource.data.get('followerUid', ''));
     }
 
     match /posts/{postId} {

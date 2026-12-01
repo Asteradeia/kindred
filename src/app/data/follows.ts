@@ -1,11 +1,9 @@
 import {
   collection,
-  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
-  getCountFromServer,
   query,
   serverTimestamp,
   setDoc,
@@ -13,7 +11,7 @@ import {
   where,
   type Timestamp,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, getProfileFollowCountsCallable } from "@/lib/firebase";
 
 export type FollowStatus = "none" | "pending" | "following";
 
@@ -27,23 +25,20 @@ export interface FollowCounts {
   following: number;
 }
 
-/** Uses Firestore aggregation queries so counts do not download each follow record. */
+/** Retrieves aggregate totals from the authenticated backend without reading edges. */
 export async function getFollowCounts(uid: string): Promise<FollowCounts> {
-  const [followers, following] = await Promise.all([
-    getCountFromServer(query(
-      collection(db, "users", uid, "followers"),
-      where("status", "==", "following"),
-    )),
-    getCountFromServer(query(
-      collectionGroup(db, "followers"),
-      where("followerUid", "==", uid),
-      where("status", "==", "following"),
-    )),
-  ]);
-
+  const { data } = await getProfileFollowCountsCallable({ targetUid: uid });
+  if (
+    !Number.isSafeInteger(data.followersCount)
+    || data.followersCount < 0
+    || !Number.isSafeInteger(data.followingCount)
+    || data.followingCount < 0
+  ) {
+    throw new Error("The follow-count service returned invalid totals.");
+  }
   return {
-    followers: followers.data().count,
-    following: following.data().count,
+    followers: data.followersCount,
+    following: data.followingCount,
   };
 }
 

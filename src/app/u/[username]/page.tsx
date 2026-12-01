@@ -280,7 +280,7 @@ function CreatorProfileContent() {
   }, []);
 
   useEffect(() => {
-    if (!creator?.uid || isPrivatePreview) return;
+    if (!creator?.uid || isPrivatePreview || !user?.uid) return;
     // This starts an async Firestore read; state changes only after the request settles.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshFollowCounts(creator.uid);
@@ -294,7 +294,7 @@ function CreatorProfileContent() {
       window.removeEventListener("focus", refreshWhenVisible);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [creator?.uid, isPrivatePreview, refreshFollowCounts]);
+  }, [creator?.uid, isPrivatePreview, refreshFollowCounts, user?.uid]);
 
   useEffect(() => {
     if (!creator?.uid || isPrivatePreview) return;
@@ -684,8 +684,8 @@ function CreatorProfileContent() {
           {/* Stats */}
    <div className="mt-8 flex flex-wrap gap-8 text-sm">
   <p><strong>{isPrivatePreview ? "Private" : creatorPosts.length}</strong> posts</p>
-  <p><strong>{isPrivatePreview ? "Private" : followersCount ?? (countsLoading ? "…" : "—")}</strong> followers</p>
-  <p><strong>{isPrivatePreview ? "Private" : followingCount ?? (countsLoading ? "…" : "—")}</strong> following</p>
+  <p><strong>{isPrivatePreview ? "Private" : followersCount ?? (user ? countsLoading ? "…" : "—" : "Sign in")}</strong> followers</p>
+  <p><strong>{isPrivatePreview ? "Private" : followingCount ?? (user ? countsLoading ? "…" : "—" : "Sign in")}</strong> following</p>
   {countsError && !isPrivatePreview && <p className="basis-full text-red-700" role="alert">{countsError} <button type="button" className="underline" onClick={() => { setCountsLoading(true); if (creator.uid) void refreshFollowCounts(creator.uid); }}>Retry</button></p>}
 </div>
         </section>
