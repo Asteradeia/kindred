@@ -136,8 +136,12 @@ test("quote calls enforce roles and acceptance creates a private idempotent orde
   assert.equal(order.acceptedQuote.price, 85);
   assert.equal(order.estimatedStartDate, "2027-01-10");
   assert.equal(order.estimatedCompletionDate, "2027-01-24");
+  assert.equal(order.estimatedStartDate, order.acceptedQuote.estimatedStartDate);
+  assert.equal(order.estimatedCompletionDate, order.acceptedQuote.estimatedCompletionDate);
   assert.equal(order.initialMessage, "Could you draw a fox?");
+  assert.deepEqual(order.listingSnapshot, { title: "Forest illustration", status: "published" });
   assert.deepEqual(order.selectedOptions[0], { groupName: "Palette", choiceName: "Autumn", priceAdjustment: 5 });
+  assert.deepEqual(order.selectedExtras[0], { name: "Print file", quantity: 1, unitPrice: 10 });
 
   await signInAs(creator);
   const creatorRequest = await getDoc(doc(testEnv.authenticatedContext(creator.uid).firestore(), "commissionRequests", "accepted-request"));
