@@ -21,7 +21,7 @@ import {
   where,
   writeBatch,
 } from "firebase/firestore";
-import { deleteObject, getBytes, listAll, ref, uploadBytes } from "firebase/storage";
+import { deleteObject, getBytes, getDownloadURL, listAll, ref, uploadBytes } from "firebase/storage";
 
 const projectId = "demo-kindred";
 const notificationPreferences = {
@@ -754,6 +754,46 @@ test("profile image access follows visibility changes and accepted-follower remo
 
   await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "public" }));
   await assertSucceeds(getBytes(ref(strangerStorage, "users/publicUser/profile/avatar-privacy.png")));
+});
+
+test("token download URLs bypass direct rules requests while SDK reads still enforce them", async () => {
+  const creatorDb = testEnv.authenticatedContext("privateUser").firestore();
+  const creatorStorage = testEnv.authenticatedContext("privateUser").storage();
+  const followerDb = testEnv.authenticatedContext("attacker").firestore();
+  const followerStorage = testEnv.authenticatedContext("attacker").storage();
+  const strangerStorage = testEnv.unauthenticatedContext().storage();
+  const imagePath = "users/privateUser/profile/tokenized-avatar.png";
+  const imageRef = ref(creatorStorage, imagePath);
+
+  await uploadBytes(imageRef, new Uint8Array([137, 80, 78, 71]), { contentType: "image/png" });
+  const downloadUrl = await getDownloadURL(imageRef);
+  assert.match(downloadUrl, /[?&]token=/);
+
+  const directResponse = await fetch(downloadUrl, { method: "HEAD" });
+  assert.equal(directResponse.status, 200);
+
+  // The app uses Storage SDK reads; ref(url) resolves to the object path and
+  // getBytes/getBlob requests remain subject to Storage Rules.
+  await assertSucceeds(getBytes(ref(creatorStorage, downloadUrl)));
+  await assertFails(getBytes(ref(strangerStorage, downloadUrl)));
+
+  const followRef = doc(followerDb, "users", "privateUser", "followers", "attacker");
+  await assertSucceeds(setDoc(followRef, {
+    followerUid: "attacker", status: "pending", createdAt: new Date(),
+  }));
+  await assertFails(getBytes(ref(followerStorage, downloadUrl)));
+  await assertSucceeds(updateDoc(
+    doc(creatorDb, "users", "privateUser", "followers", "attacker"),
+    { status: "following", updatedAt: new Date() },
+  ));
+  await assertSucceeds(getBytes(ref(followerStorage, downloadUrl)));
+  await assertSucceeds(deleteDoc(followRef));
+  await assertFails(getBytes(ref(followerStorage, downloadUrl)));
+
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "privateUser"), { profileVisibility: "public" }));
+  await assertSucceeds(getBytes(ref(strangerStorage, downloadUrl)));
+  // A previously issued token URL remains independently usable until revoked.
+  assert.equal((await fetch(downloadUrl, { method: "HEAD" })).status, 200);
 });
 
 test("commission cover images require a published listing and profile access", async () => {
