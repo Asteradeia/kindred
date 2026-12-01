@@ -95,6 +95,7 @@ test("callable returns only authorized aggregate counts and blocks private-profi
   const viewer = await createTestUser("viewer");
   const acceptedFollower = await createTestUser("accepted");
   const pendingFollower = await createTestUser("pending");
+  const feedViewer = await createTestUser("feed-viewer");
 
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const database = context.firestore();
@@ -158,5 +159,24 @@ test("callable returns only authorized aggregate counts and blocks private-profi
       await callCounts({ targetUid: publicCreator.uid });
     }
     await assert.rejects(callCounts({ targetUid: publicCreator.uid }), { code: "functions/resource-exhausted" });
+  });
+
+  await t.test("public listing feed excludes unpublished and private creator listings", async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const database = context.firestore();
+      await setDoc(doc(database, "commissionListings", "feed-public"), {
+        creatorUid: publicCreator.uid, status: "published", title: "Public service",
+      });
+      await setDoc(doc(database, "commissionListings", "feed-private"), {
+        creatorUid: privateCreator.uid, status: "published", title: "Private service",
+      });
+      await setDoc(doc(database, "commissionListings", "feed-draft"), {
+        creatorUid: publicCreator.uid, status: "draft", title: "Draft service",
+      });
+    });
+    await signInAs(feedViewer);
+    const listPublicListings = httpsCallable(functions, "getPublicCommissionListings");
+    const { data } = await listPublicListings();
+    assert.deepEqual(data.listings.map((listing) => listing.id), ["feed-public"]);
   });
 });

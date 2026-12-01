@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/app/data/AuthContext";
+import SecureStorageImage from "@/components/SecureStorageImage";
 import {
   getCommissionListing,
   submitCommissionRequest,
@@ -145,6 +146,8 @@ function CommissionDetailContent() {
   const isStaticListing = listings.some((item) => item.id === id);
   const listingLoading = !isStaticListing && listingResult?.id !== id;
   const savedListing = listingResult?.id === id ? listingResult.listing : null;
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
+  const [extraQuantities, setExtraQuantities] = useState<Record<string, number>>({});
   useEffect(() => {
     if (listings.some((item) => item.id === id)) return;
     let active = true;
@@ -168,12 +171,20 @@ function CommissionDetailContent() {
     title: savedListing.title,
     description: savedListing.description,
     category: savedListing.category,
-    price: savedListing.startingPrice ?? 0,
-    turnaround: savedListing.turnaround,
+    price: savedListing.basePrice ?? savedListing.startingPrice ?? 0,
+    turnaround: savedListing.turnaroundAmount && savedListing.turnaroundUnit ? `${savedListing.turnaroundAmount} ${savedListing.turnaroundUnit}` : savedListing.turnaround,
     slots: savedListing.availability === "open" ? 1 : 0,
     color: "#eee8f2",
-    terms: [savedListing.revisionPolicy, savedListing.licensingTerms].filter(Boolean),
+    terms: [savedListing.revisionPolicy, savedListing.licensingTerms, savedListing.terms].filter(Boolean),
   } : null);
+
+  const selectedPrice = savedListing?.priceType === "customQuote" ? null : Math.max(0,
+    (savedListing?.basePrice ?? savedListing?.startingPrice ?? 0)
+    + (savedListing?.optionGroups ?? []).reduce((total, group) => {
+      const choice = group.choices.find((candidate) => candidate.id === selectedOptions[group.id] && candidate.available);
+      return total + (group.available ? choice?.priceAdjustment ?? 0 : 0);
+    }, 0)
+    + (savedListing?.extras ?? []).reduce((total, extra) => total + (extra.available ? extra.price * (extraQuantities[extra.id] ?? 0) : 0), 0));
 
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [requestSent, setRequestSent] = useState(false);
@@ -216,6 +227,8 @@ function CommissionDetailContent() {
         listingId: savedListing.id,
         formAnswers,
         initialMessage: form.description,
+        selectedOptions,
+        extraQuantities,
       });
       setRequestSent(true);
     } catch (error) {
@@ -260,9 +273,9 @@ function CommissionDetailContent() {
           <section>
             <div
               style={{ backgroundColor: commission.color }}
-              className="flex aspect-[4/3] items-center justify-center rounded-[2rem]"
+              className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-[2rem]"
             >
-              <span className="font-serif text-[10rem] text-[#75558c]/60">
+              {savedListing?.coverImagePath ? <SecureStorageImage src={savedListing.coverImagePath} alt={commission.title} className="absolute inset-0 h-full w-full object-cover" /> : <span className="font-serif text-[10rem] text-[#75558c]/60">
                 {commission.avatar === "M"
                   ? "✿"
                   : commission.avatar === "P"
@@ -274,7 +287,7 @@ function CommissionDetailContent() {
                   : commission.avatar === "I"
                   ? "❀"
                   : "✷"}
-              </span>
+              </span>}
             </div>
 
             <div className="mt-8">
@@ -326,10 +339,24 @@ function CommissionDetailContent() {
           {/* Sidebar */}
           <aside>
             <div className="sticky top-6 rounded-3xl border border-[#e9e3eb] bg-white p-6">
-              <p className="text-sm text-[#827a89]">Starting from</p>
+              <p className="text-sm text-[#827a89]">{savedListing?.priceType === "fixed" ? "Fixed price" : savedListing?.priceType === "customQuote" ? "Custom quote" : "Estimated starting price"}</p>
               <h2 className="mt-1 text-4xl font-semibold text-[#59406f]">
-                €{commission.price}
+                {selectedPrice === null ? "Set after enquiry" : `€${selectedPrice.toFixed(2)}`}
               </h2>
+              {savedListing?.priceType === "customQuote" && <p className="mt-2 text-sm text-[#827a89]">The creator will set the final price after reviewing your enquiry.</p>}
+              {savedListing?.optionGroups?.filter((group) => group.available).map((group) => <fieldset key={group.id} className="mt-5 space-y-2">
+                <legend className="text-sm font-medium text-[#59406f]">{group.name}{group.required ? " *" : " (optional)"}</legend>
+                {group.description && <p className="text-xs text-[#827a89]">{group.description}</p>}
+                <select required={group.required} value={selectedOptions[group.id] ?? ""} onChange={(event) => setSelectedOptions((current) => ({ ...current, [group.id]: event.target.value }))} className="w-full rounded-xl border border-[#e9e3eb] bg-white px-3 py-2.5 text-sm">
+                  <option value="">{group.required ? "Choose an option" : "No preference"}</option>
+                  {group.choices.filter((choice) => choice.available).map((choice) => <option key={choice.id} value={choice.id}>{choice.name}{choice.priceAdjustment ? ` (${choice.priceAdjustment > 0 ? "+" : "−"}€${Math.abs(choice.priceAdjustment).toFixed(2)})` : ""}</option>)}
+                </select>
+              </fieldset>)}
+              {savedListing?.extras?.filter((extra) => extra.available).map((extra) => <label key={extra.id} className="mt-4 flex items-center justify-between gap-3 text-sm">
+                <span>{extra.name} · €{extra.price.toFixed(2)} each{extra.description && <span className="block text-xs text-[#827a89]">{extra.description}</span>}</span>
+                <input aria-label={`${extra.name} quantity`} type="number" min="0" max={extra.maxQuantity} value={extraQuantities[extra.id] ?? 0} onChange={(event) => setExtraQuantities((current) => ({ ...current, [extra.id]: Math.max(0, Math.min(extra.maxQuantity, Number(event.target.value) || 0)) }))} className="w-20 rounded-lg border border-[#e9e3eb] px-2 py-1.5" />
+              </label>)}
+              {savedListing && selectedPrice !== null && <p className="mt-3 text-xs text-[#827a89]">Estimate updates as you choose options. This is an enquiry; the creator may confirm a final quote.</p>}
 
               <div className="mt-6 space-y-4 border-y border-[#f0ebf2] py-5 text-sm">
                 <div className="flex justify-between">
@@ -337,10 +364,6 @@ function CommissionDetailContent() {
                   <span className="font-medium text-[#587255]">
                     {commission.slots > 0 ? "Open" : "Closed"}
                   </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#827a89]">Slots remaining</span>
-                  <span>{commission.slots}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#827a89]">Turnaround</span>

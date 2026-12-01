@@ -487,7 +487,9 @@ service cloud.firestore {
     }
 
     match /commissionListings/{listingId} {
-      allow get, list: if resource.data.status == 'published'
+      allow get, list: if (resource.data.status == 'published'
+          && (profileIsPublic(resource.data.creatorUid)
+            || acceptedFollower(resource.data.creatorUid)))
         || (signedIn() && resource.data.creatorUid == request.auth.uid);
       allow create: if signedIn()
         && request.resource.data.creatorUid == request.auth.uid
@@ -513,7 +515,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'listingId', 'listingTitle', 'requesterUid', 'creatorUid',
           'formAnswers', 'attachmentPaths', 'initialMessage', 'status',
-          'creatorNote', 'createdAt', 'updatedAt'
+          'creatorNote', 'createdAt', 'updatedAt', 'listingSnapshot',
+          'selectedOptions', 'selectedExtras', 'estimatedTotal'
         ])
         && request.resource.data.keys().hasAll([
           'listingId', 'listingTitle', 'requesterUid', 'creatorUid',
@@ -526,6 +529,20 @@ service cloud.firestore {
         && request.resource.data.formAnswers is map
         && request.resource.data.attachmentPaths is list
         && request.resource.data.attachmentPaths.size() <= 10
+        && (!request.resource.data.keys().hasAny(['listingSnapshot'])
+          || (request.resource.data.listingSnapshot is map
+            && request.resource.data.listingSnapshot
+              == get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data))
+        && (!request.resource.data.keys().hasAny(['selectedOptions'])
+          || (request.resource.data.selectedOptions is list
+            && request.resource.data.selectedOptions.size() <= 20))
+        && (!request.resource.data.keys().hasAny(['selectedExtras'])
+          || (request.resource.data.selectedExtras is list
+            && request.resource.data.selectedExtras.size() <= 20))
+        && (!request.resource.data.keys().hasAny(['estimatedTotal'])
+          || request.resource.data.estimatedTotal == null
+          || (request.resource.data.estimatedTotal is number
+            && request.resource.data.estimatedTotal >= 0))
         && request.resource.data.initialMessage is string
         && request.resource.data.initialMessage.size() > 0
         && request.resource.data.initialMessage.size() <= 5000
@@ -535,7 +552,9 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId))
         && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.creatorUid == request.resource.data.creatorUid
         && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.status == 'published'
-        && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.availability == 'open';
+        && get(/databases/$(database)/documents/commissionListings/$(request.resource.data.listingId)).data.availability == 'open'
+        && (profileIsPublic(request.resource.data.creatorUid)
+          || acceptedFollower(request.resource.data.creatorUid));
       allow update: if signedIn()
         && (
           (resource.data.creatorUid == request.auth.uid
@@ -594,6 +613,8 @@ service cloud.firestore {
           'creatorUid', 'creatorName', 'creatorUsername', 'title', 'description',
           'coverImagePath', 'galleryImagePaths', 'category', 'tags', 'themes',
           'styles', 'priceType', 'startingPrice', 'packages', 'turnaround',
+          'basePrice', 'turnaroundAmount', 'turnaroundUnit', 'terms',
+          'optionGroups', 'extras',
           'revisionPolicy', 'licensingTerms', 'additionalOptions', 'availability',
           'status', 'formFields', 'createdAt', 'updatedAt'
         ])
@@ -617,8 +638,21 @@ service cloud.firestore {
         && data.styles is list && data.styles.size() <= 20
         && data.priceType in ['starting', 'fixed', 'customQuote']
         && (data.startingPrice == null || (data.startingPrice is number && data.startingPrice >= 0))
+        && (!data.keys().hasAny(['basePrice'])
+          || data.basePrice == null
+          || (data.basePrice is number && data.basePrice >= 0))
         && data.packages is list && data.packages.size() <= 10
         && data.turnaround is string && data.turnaround.size() <= 100
+        && (!data.keys().hasAny(['turnaroundAmount'])
+          || data.turnaroundAmount == null
+          || (data.turnaroundAmount is number && data.turnaroundAmount > 0 && data.turnaroundAmount <= 365))
+        && (!data.keys().hasAny(['turnaroundUnit'])
+          || data.turnaroundUnit in ['days', 'weeks', 'months'])
+        && (!data.keys().hasAny(['terms']) || (data.terms is string && data.terms.size() <= 3000))
+        && (!data.keys().hasAny(['optionGroups'])
+          || (data.optionGroups is list && data.optionGroups.size() <= 20))
+        && (!data.keys().hasAny(['extras'])
+          || (data.extras is list && data.extras.size() <= 20))
         && data.revisionPolicy is string && data.revisionPolicy.size() <= 1000
         && data.licensingTerms is string && data.licensingTerms.size() <= 2000
         && data.additionalOptions is list && data.additionalOptions.size() <= 20

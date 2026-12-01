@@ -1,7 +1,8 @@
 "use strict";
 
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, FieldPath, FieldValue } from "firebase-admin/firestore";
 import { initializeApp } from "firebase-admin/app";
+import { createHash } from "node:crypto";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 
 initializeApp();
@@ -121,5 +122,73 @@ export const getProfileFollowCounts = onCall(
     }
 
     return getAggregateCounts(targetUid);
+  },
+);
+
+export const getPublicCommissionListings = onCall(
+  {
+    enforceAppCheck: !runningInEmulator,
+    maxInstances: 5,
+    timeoutSeconds: 15,
+  },
+  async (request) => {
+    const ipAddress = request.rawRequest.ip || "unknown";
+    const rateLimitKey = createHash("sha256").update(`commission-feed:${ipAddress}`).digest("hex");
+    await applyCallerRateLimit(rateLimitKey);
+
+    const listingsSnapshot = await db.collection("commissionListings")
+      .where("status", "==", "published")
+      .orderBy(FieldPath.documentId())
+      .limit(100)
+      .get();
+    const creatorUids = [...new Set(listingsSnapshot.docs
+      .map((listing) => listing.get("creatorUid"))
+      .filter((uid) => typeof uid === "string" && UID_PATTERN.test(uid)))];
+    if (creatorUids.length === 0) return { listings: [] };
+
+    const profiles = await db.getAll(...creatorUids.map((uid) => db.collection("users").doc(uid)));
+    const publicCreators = new Set(profiles
+      .filter((profile) => profile.exists
+        && profile.get("profileComplete") === true
+        && (profile.get("profileVisibility") === undefined || profile.get("profileVisibility") === "public"))
+      .map((profile) => profile.id));
+
+    return {
+      listings: listingsSnapshot.docs
+        .filter((listing) => publicCreators.has(listing.get("creatorUid")))
+        .map((listing) => {
+          const data = listing.data();
+          return {
+            id: listing.id,
+            creatorUid: data.creatorUid,
+            creatorName: data.creatorName,
+            creatorUsername: data.creatorUsername,
+            title: data.title,
+            description: data.description,
+            coverImagePath: data.coverImagePath ?? null,
+            galleryImagePaths: data.galleryImagePaths ?? [],
+            category: data.category,
+            tags: data.tags ?? [],
+            themes: data.themes ?? [],
+            styles: data.styles ?? [],
+            priceType: data.priceType,
+            startingPrice: data.startingPrice ?? null,
+            basePrice: data.basePrice ?? data.startingPrice ?? null,
+            packages: data.packages ?? [],
+            turnaround: data.turnaround ?? "",
+            turnaroundAmount: data.turnaroundAmount ?? null,
+            turnaroundUnit: data.turnaroundUnit ?? "days",
+            revisionPolicy: data.revisionPolicy ?? "",
+            licensingTerms: data.licensingTerms ?? "",
+            terms: data.terms ?? "",
+            additionalOptions: data.additionalOptions ?? [],
+            optionGroups: data.optionGroups ?? [],
+            extras: data.extras ?? [],
+            availability: data.availability,
+            status: data.status,
+            formFields: data.formFields ?? [],
+          };
+        }),
+    };
   },
 );

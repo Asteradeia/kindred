@@ -889,9 +889,39 @@ test("commission listings are owner-managed and drafts stay private", async () =
     availability: "open",
     status: "draft",
     formFields: [],
+    basePrice: 25,
+    turnaroundAmount: 2,
+    turnaroundUnit: "weeks",
+    terms: "Digital delivery only",
+    optionGroups: [{
+      id: "size",
+      name: "Size",
+      description: "Choose a canvas size",
+      required: true,
+      available: true,
+      choices: [{ id: "large", name: "Large", priceAdjustment: 10, available: true }],
+    }],
+    extras: [{ id: "revision", name: "Extra revision", description: "One more round", price: 5, maxQuantity: 2, available: true }],
   };
 
   await assertSucceeds(setDoc(doc(owner, "commissionListings", "draft-1"), listing));
+  const creatorQuery = await assertSucceeds(getDocs(query(
+    collection(owner, "commissionListings"),
+    where("creatorUid", "==", "publicUser"),
+  )));
+  assert.deepEqual(creatorQuery.docs.map((item) => item.id), ["draft-1"]);
+  await assertFails(setDoc(doc(owner, "commissionListings", "invalid-negative-base"), {
+    ...listing,
+    basePrice: -1,
+  }));
+  await assertFails(setDoc(doc(owner, "commissionListings", "invalid-turnaround"), {
+    ...listing,
+    turnaroundUnit: "fortnights",
+  }));
+  await assertFails(setDoc(doc(owner, "commissionListings", "invalid-option-size"), {
+    ...listing,
+    optionGroups: Array.from({ length: 21 }, (_, index) => ({ id: `group-${index}` })),
+  }));
   await assertFails(getDoc(doc(visitor, "commissionListings", "draft-1")));
   await assertFails(updateDoc(doc(testEnv.authenticatedContext("attacker").firestore(), "commissionListings", "draft-1"), {
     status: "published",
@@ -900,6 +930,20 @@ test("commission listings are owner-managed and drafts stay private", async () =
     status: "published",
   }));
   await assertSucceeds(getDoc(doc(visitor, "commissionListings", "draft-1")));
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionListings", "private-published"), {
+      ...listing,
+      creatorUid: "privateUser",
+      creatorName: "Private Artist",
+      creatorUsername: "private_artist",
+      status: "published",
+    });
+    await setDoc(doc(context.firestore(), "users", "privateUser", "followers", "trustedFollower"), {
+      followerUid: "trustedFollower", status: "following", createdAt: new Date(),
+    });
+  });
+  await assertFails(getDoc(doc(visitor, "commissionListings", "private-published")));
+  await assertSucceeds(getDoc(doc(testEnv.authenticatedContext("trustedFollower").firestore(), "commissionListings", "private-published")));
   await assertSucceeds(setDoc(doc(owner, "commissionListings", "draft-2"), {
     ...listing,
     title: "Unpublished option",
@@ -953,6 +997,28 @@ test("commission requests are private to their participants and creator-reviewed
   };
 
   await assertSucceeds(setDoc(doc(requester, "commissionRequests", "request-1"), request));
+  const listingSnapshotRequest = {
+    ...request,
+    listingSnapshot: {
+      creatorUid: "publicUser",
+      title: "Custom illustration",
+      status: "published",
+      availability: "open",
+      formFields: [],
+    },
+    selectedOptions: [],
+    selectedExtras: [],
+    estimatedTotal: 25,
+  };
+  await assertSucceeds(setDoc(doc(requester, "commissionRequests", "request-snapshot"), listingSnapshotRequest));
+  await assertFails(setDoc(doc(requester, "commissionRequests", "tampered-snapshot"), {
+    ...listingSnapshotRequest,
+    listingSnapshot: { ...listingSnapshotRequest.listingSnapshot, title: "Forged listing" },
+  }));
+  await assertFails(setDoc(doc(requester, "commissionRequests", "invalid-estimate"), {
+    ...listingSnapshotRequest,
+    estimatedTotal: -2,
+  }));
   await assertSucceeds(getDoc(doc(requester, "commissionRequests", "request-1")));
   await assertSucceeds(getDoc(doc(creator, "commissionRequests", "request-1")));
   await assertFails(getDoc(doc(stranger, "commissionRequests", "request-1")));
