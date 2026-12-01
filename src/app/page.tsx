@@ -192,13 +192,13 @@ useEffect(() => {
           <div>
             <p className="text-sm font-medium uppercase tracking-[0.2em] text-[#8c75a4]">Support independent creativity</p>
             <h2 className="mt-4 max-w-lg font-serif text-4xl leading-tight tracking-tight text-[#59406f]">
-              Find something special. Commission something yours.
+              Find a creation. Make it yours.
             </h2>
             <p className="mt-5 max-w-lg leading-7 text-[#756780]">
-              From custom illustrations and stories to handmade treasures, discover creators offering work and bring your ideas to life.
+              Browse ready-made pieces, made-to-order products and custom work from independent creators.
             </p>
-            <Link href="/commissions" className="mt-8 inline-block rounded-full bg-[#75558c] px-7 py-3.5 text-sm font-medium text-white transition hover:bg-[#59406f]">
-              Explore commissions →
+            <Link href="/shop" className="mt-8 inline-block rounded-full bg-[#75558c] px-7 py-3.5 text-sm font-medium text-white transition hover:bg-[#59406f]">
+              Explore the Shop →
             </Link>
           </div>
 

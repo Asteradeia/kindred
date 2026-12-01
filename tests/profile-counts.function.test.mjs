@@ -180,5 +180,42 @@ test("callable returns only authorized aggregate counts and blocks private-profi
     const listPublicListings = httpsCallable(functions, "getPublicCommissionListings");
     const { data } = await listPublicListings();
     assert.deepEqual(data.listings.map((listing) => listing.id), ["feed-public"]);
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const database = context.firestore();
+      const publicProduct = {
+        creatorUid: publicCreator.uid,
+        creatorName: "Public Artist",
+        creatorUsername: profile(publicCreator.uid).usernameNormalized,
+        title: "Ready-made bowl",
+        description: "A glazed ceramic bowl",
+        imagePath: null,
+        category: "Ceramics",
+        type: "readyMade",
+        price: 28,
+        quantityAvailable: 4,
+        variations: [],
+        turnaroundAmount: null,
+        turnaroundUnit: null,
+        status: "published",
+      };
+      await setDoc(doc(database, "shopProducts", "feed-product-public"), publicProduct);
+      await setDoc(doc(database, "shopProducts", "feed-product-private"), {
+        ...publicProduct,
+        creatorUid: privateCreator.uid,
+        creatorName: "Private Artist",
+        creatorUsername: profile(privateCreator.uid).usernameNormalized,
+      });
+      await setDoc(doc(database, "shopProducts", "feed-product-draft"), {
+        ...publicProduct,
+        status: "draft",
+      });
+    });
+    await signInAs(feedViewer);
+    const listPublicShopProducts = httpsCallable(functions, "getPublicShopProducts");
+    const { data: products } = await listPublicShopProducts();
+    assert.deepEqual(products.products.map((product) => product.id), ["feed-product-public"]);
+    assert.equal(products.products[0].title, "Ready-made bowl");
+    assert.equal(products.products[0].type, "readyMade");
   });
 });

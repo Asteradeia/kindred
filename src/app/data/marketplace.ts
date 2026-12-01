@@ -1,6 +1,8 @@
 export type ProductType =
   | "In Stock"
   | "Made to Order"
+  | "Ready-made"
+  | "Made-to-order"
   | "Pre-order"
   | "Digital";
 
@@ -10,7 +12,7 @@ export interface ProductVariation {
 }
 
 export interface MarketplaceProduct {
-  id: number;
+  id: string | number;
   images: string[];
   title: string;
   creator: string;

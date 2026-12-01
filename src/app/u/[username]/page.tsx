@@ -16,6 +16,7 @@ import {
   getPublishedCommissionListingsForCreator,
   type CommissionListing,
 } from "@/app/data/commissionData";
+import { getPublishedShopProductsForCreator, type ShopProduct } from "@/app/data/shopProducts";
 import SecureStorageImage from "@/components/SecureStorageImage";
 import {
   addCreatorPortfolioItem,
@@ -241,6 +242,10 @@ function CreatorProfileContent() {
   const [commissionsLoading, setCommissionsLoading] = useState(true);
   const [commissionsError, setCommissionsError] = useState("");
   const [commissionsRetry, setCommissionsRetry] = useState(0);
+  const [shopProductState, setShopProductState] = useState<{ uid: string; products: ShopProduct[] } | null>(null);
+  const [shopProductsLoading, setShopProductsLoading] = useState(true);
+  const [shopProductsError, setShopProductsError] = useState("");
+  const [shopProductsRetry, setShopProductsRetry] = useState(0);
   const followingCount = creator?.uid
     ? followCounts?.uid === creator.uid ? followCounts.following : null
     : creator?.following ?? 0;
@@ -250,6 +255,9 @@ function CreatorProfileContent() {
   const commissionListings = creator?.uid
     ? commissionState?.uid === creator.uid ? commissionState.listings : []
     : creator?.commissions ?? [];
+  const shopProducts = creator?.uid && shopProductState?.uid === creator.uid
+    ? shopProductState.products
+    : [];
   const isOwnProfile = Boolean(creator?.uid && creator.uid === user?.uid);
   const followStatus: FollowStatus | "loading" = creator?.uid && user?.uid && !isOwnProfile
     ? loadedFollowState?.creatorUid === creator.uid && loadedFollowState.followerUid === user.uid
@@ -316,6 +324,23 @@ function CreatorProfileContent() {
       });
     return () => { cancelled = true; };
   }, [creator?.uid, isPrivatePreview, commissionsRetry]);
+
+  useEffect(() => {
+    if (!creator?.uid || isPrivatePreview) return;
+    let cancelled = false;
+    void getPublishedShopProductsForCreator(creator.uid)
+      .then((products) => {
+        if (cancelled) return;
+        setShopProductState({ uid: creator.uid!, products });
+        setShopProductsError("");
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load creator Shop products:", error);
+        if (!cancelled) setShopProductsError("We couldn't load this creator's Shop products. Please try again.");
+      })
+      .finally(() => { if (!cancelled) setShopProductsLoading(false); });
+    return () => { cancelled = true; };
+  }, [creator?.uid, isPrivatePreview, shopProductsRetry]);
   const isFollowing = creator?.uid
     ? followStatus === "following"
     : followingLocal;
@@ -417,6 +442,7 @@ function CreatorProfileContent() {
   const portfolioFileRef = useRef<HTMLInputElement>(null);
   const creatorPortfolioLoading = Boolean(creator?.uid && (portfolioLoading || portfolioState?.uid !== creator.uid));
   const creatorCommissionsLoading = Boolean(creator?.uid && (commissionsLoading || commissionState?.uid !== creator.uid));
+  const creatorShopProductsLoading = Boolean(creator?.uid && (shopProductsLoading || shopProductState?.uid !== creator.uid));
 
   useEffect(() => {
     if (!creator?.uid || isPrivatePreview) return;
@@ -702,7 +728,7 @@ Follow this creator to request access to their private profile.
         {/* Profile tabs */}
         <section className="mt-6 border-b border-[#e9e3eb]">
           <div className="flex gap-2 overflow-x-auto">
-            {["Posts", "Portfolio", "Stories", "Projects", "Commissions"].map((tab) => (
+            {["Posts", "Portfolio", "Stories", "Projects", "Shop"].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
@@ -901,16 +927,38 @@ Follow this creator to request access to their private profile.
             </div>
           )}
 
-          {activeTab === "Commissions" && (
+          {activeTab === "Shop" && (
             <div>
               <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="font-serif text-3xl">Available commissions</h2>
+                  <h2 className="font-serif text-3xl">Shop listings</h2>
                   <p className="mt-2 text-sm text-[#827a89]">
-                    Support {creator.name} and bring your ideas to life.
+                    Browse products and custom work from {creator.name}.
                   </p>
                 </div>
               </div>
+
+              {shopProductsError && <p className="mb-4 text-sm text-red-700" role="alert">{shopProductsError} <button type="button" className="underline" onClick={() => { setShopProductsLoading(true); setShopProductsRetry((value) => value + 1); }}>Retry</button></p>}
+              {creatorShopProductsLoading && shopProducts.length === 0 ? (
+                <p className="mb-5 rounded-3xl border border-[#e9e3eb] bg-white p-8 text-center text-[#827a89]" role="status">Loading Shop products…</p>
+              ) : shopProducts.length > 0 ? (
+                <div className="mb-8 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {shopProducts.map((product) => (
+                    <article key={product.id} className="overflow-hidden rounded-3xl border border-[#e9e3eb] bg-white">
+                      <div className="relative flex h-44 items-center justify-center bg-[#e9eee4] text-5xl text-[#82967b]">
+                        {product.imagePath ? <SecureStorageImage src={product.imagePath} alt={product.title} className="absolute inset-0 h-full w-full object-cover" /> : "✦"}
+                      </div>
+                      <div className="p-5">
+                        <span className="text-xs text-[#9277a8]">{product.type === "readyMade" ? "Ready-made" : "Made-to-order"} · {product.category}</span>
+                        <h3 className="mt-2 font-serif text-xl">{product.title}</h3>
+                        <p className="mt-2 line-clamp-3 text-sm text-[#827a89]">{product.description}</p>
+                        <div className="mt-5 flex items-center justify-between"><span className="font-semibold text-[#59406f]">€{product.price.toFixed(2)}</span><span className="text-xs text-[#827a89]">{product.type === "readyMade" ? `${product.quantityAvailable} available` : product.turnaroundAmount ? `${product.turnaroundAmount} ${product.turnaroundUnit}` : "Made to order"}</span></div>
+                        <Link href={`/shop/products/${product.id}`} className="mt-4 inline-block rounded-full bg-[#75558c] px-5 py-2.5 text-sm text-white hover:bg-[#59406f]">View product →</Link>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : null}
 
               {commissionsError && <p className="mb-4 text-sm text-red-700" role="alert">{commissionsError} <button type="button" className="underline" onClick={() => { setCommissionsLoading(true); setCommissionsRetry((value) => value + 1); }}>Retry</button></p>}
               {creatorCommissionsLoading && commissionListings.length === 0 ? (

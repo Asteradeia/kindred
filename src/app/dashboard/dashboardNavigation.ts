@@ -28,18 +28,12 @@ export const DASHBOARD_NAV_GROUPS: DashboardNavGroup[] = [
     label: "Manage",
     items: [
       {
-        label: "Products",
-        href: "/dashboard/products",
-        icon: "▧",
-        description: "Manage the products you offer to the community.",
-      },
-      {
-        label: "Commissions",
-        href: "/dashboard/commissions",
+        label: "Shop",
+        href: "/dashboard/shop",
         icon: "✦",
-        description: "Manage the services you offer and commission requests.",
-        shortcutHref: "/commissions",
-        shortcutLabel: "Browse commission listings",
+        description: "Manage products, custom work listings and commission enquiries.",
+        shortcutHref: "/shop",
+        shortcutLabel: "Browse the Shop",
       },
       {
         label: "Projects",
@@ -113,6 +107,7 @@ export const DASHBOARD_NAV_GROUPS: DashboardNavGroup[] = [
 ];
 
 export function getDashboardNavItem(section: string): DashboardNavItem | undefined {
+  if (section === "products" || section === "commissions") section = "shop";
   return DASHBOARD_NAV_GROUPS.flatMap((group) => group.items).find(
     (item) => item.href === `/dashboard/${section}`,
   );

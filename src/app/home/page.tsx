@@ -470,8 +470,7 @@ function toggleFollow(username: string) {
 <nav className="space-y-1">
   {[
     ["⌂", "Home", "/home"],
-    ["▤", "Marketplace", "/marketplace"],
-    ["✎", "Commissions", "/commissions"],
+    ["✦", "Shop", "/shop"],
     ["♡", "Follow requests", "/dashboard/followers"],
     ["♧", "Projects", "/dashboard/projects"],
     ["▣", "Bookmarks", "/bookmarks"],
@@ -961,10 +960,10 @@ function toggleFollow(username: string) {
               <span className="text-xl">✧</span>
               <h2 className="mt-2 font-serif text-xl text-[#59406f]">Support a creator</h2>
               <p className="mt-2 text-sm leading-6 text-[#756780]">
-                Find artists and creatives offering commissions and bring an idea to life.
+                Browse ready-made pieces, made-to-order products and custom work from independent creators.
               </p>
-              <Link href="/commissions" className="mt-4 inline-block text-sm font-medium text-[#75558c] hover:underline">
-                Browse commissions →
+              <Link href="/shop" className="mt-4 inline-block text-sm font-medium text-[#75558c] hover:underline">
+                Visit the Shop →
               </Link>
             </section>
 

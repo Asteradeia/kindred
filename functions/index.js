@@ -194,6 +194,61 @@ export const getPublicCommissionListings = onCall(
   },
 );
 
+export const getPublicShopProducts = onCall(
+  {
+    enforceAppCheck: !runningInEmulator,
+    maxInstances: 5,
+    timeoutSeconds: 15,
+  },
+  async (request) => {
+    const ipAddress = request.rawRequest.ip || "unknown";
+    const rateLimitKey = createHash("sha256").update(`shop-products:${ipAddress}`).digest("hex");
+    await applyCallerRateLimit(rateLimitKey);
+
+    const productsSnapshot = await db.collection("shopProducts")
+      .where("status", "==", "published")
+      .orderBy(FieldPath.documentId())
+      .limit(100)
+      .get();
+    const creatorUids = [...new Set(productsSnapshot.docs
+      .map((product) => product.get("creatorUid"))
+      .filter((uid) => typeof uid === "string" && UID_PATTERN.test(uid)))];
+    if (creatorUids.length === 0) return { products: [] };
+
+    const profiles = await db.getAll(...creatorUids.map((uid) => db.collection("users").doc(uid)));
+    const publicCreators = new Set(profiles
+      .filter((profile) => profile.exists
+        && profile.get("profileComplete") === true
+        && (profile.get("profileVisibility") === undefined || profile.get("profileVisibility") === "public"))
+      .map((profile) => profile.id));
+
+    return {
+      products: productsSnapshot.docs
+        .filter((product) => publicCreators.has(product.get("creatorUid")))
+        .map((product) => {
+          const data = product.data();
+          return {
+            id: product.id,
+            creatorUid: data.creatorUid,
+            creatorName: data.creatorName,
+            creatorUsername: data.creatorUsername,
+            title: data.title,
+            description: data.description,
+            imagePath: data.imagePath ?? null,
+            category: data.category,
+            type: data.type,
+            price: data.price,
+            quantityAvailable: data.quantityAvailable,
+            variations: data.variations ?? [],
+            turnaroundAmount: data.turnaroundAmount ?? null,
+            turnaroundUnit: data.turnaroundUnit ?? null,
+            status: data.status,
+          };
+        }),
+    };
+  },
+);
+
 function requireCommissionRequestId(requestId) {
   if (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId)) {
     throw new HttpsError("invalid-argument", "A valid commission request ID is required.");

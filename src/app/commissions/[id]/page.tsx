@@ -251,7 +251,7 @@ function CommissionDetailContent() {
           This listing may have been removed or may not exist.
         </p>
         <Link
-          href="/commissions"
+          href="/shop"
           className="mt-6 inline-block rounded-full bg-[#75558c] px-6 py-3 text-white"
         >
           Back to commissions
@@ -264,7 +264,7 @@ function CommissionDetailContent() {
     <main className="min-h-screen bg-[#faf8f5] text-[#30283a]">
       <div className="mx-auto max-w-6xl px-5 py-10">
         {/* Breadcrumb */}
-        <Link href="/commissions" className="text-sm text-[#9277a8] hover:underline">
+        <Link href="/shop" className="text-sm text-[#9277a8] hover:underline">
           ← Back to marketplace
         </Link>
 

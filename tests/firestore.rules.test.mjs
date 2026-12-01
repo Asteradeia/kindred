@@ -580,12 +580,29 @@ test("account content cleanup can delete only the signed-in user's documents", a
       status: "following",
       createdAt: new Date(),
     });
+    await setDoc(doc(database, "shopProducts", "owned-product"), {
+      creatorUid: "publicUser",
+      creatorName: "Public Artist",
+      creatorUsername: "public_artist",
+      title: "Owned product",
+      description: "Product to clean up",
+      imagePath: null,
+      category: "Art",
+      type: "readyMade",
+      price: 10,
+      quantityAvailable: 1,
+      variations: [],
+      turnaroundAmount: null,
+      turnaroundUnit: null,
+      status: "draft",
+    });
   });
-  const [ownedPosts, ownedComments, ownedPortfolio, ownedFollowers] = await Promise.all([
+  const [ownedPosts, ownedComments, ownedPortfolio, ownedFollowers, ownedProducts] = await Promise.all([
     getDocs(query(collection(owner, "posts"), where("authorUid", "==", "publicUser"))),
     getDocs(query(collection(owner, "comments"), where("authorUid", "==", "publicUser"))),
     getDocs(collection(owner, "users", "publicUser", "portfolio")),
     getDocs(collection(owner, "users", "publicUser", "followers")),
+    getDocs(query(collection(owner, "shopProducts"), where("creatorUid", "==", "publicUser"))),
   ]);
   await assertFails(deleteDoc(doc(
     testEnv.authenticatedContext("attacker").firestore(),
@@ -600,6 +617,7 @@ test("account content cleanup can delete only the signed-in user's documents", a
     ...ownedComments.docs,
     ...ownedPortfolio.docs,
     ...ownedFollowers.docs,
+    ...ownedProducts.docs,
   ].forEach((document) => {
     batch.delete(document.ref);
   });
@@ -613,6 +631,7 @@ test("account content cleanup can delete only the signed-in user's documents", a
     assert.equal((await getDoc(doc(database, "comments", "owned-comment"))).exists(), false);
     assert.equal((await getDoc(doc(database, "users", "publicUser", "portfolio", "portfolio-piece"))).exists(), false);
     assert.equal((await getDoc(doc(database, "users", "publicUser", "followers", "trustedFollower"))).exists(), false);
+    assert.equal((await getDoc(doc(database, "shopProducts", "owned-product"))).exists(), false);
   });
 });
 
@@ -756,6 +775,51 @@ test("profile image access follows visibility changes and accepted-follower remo
 
   await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "public" }));
   await assertSucceeds(getBytes(ref(strangerStorage, "users/publicUser/profile/avatar-privacy.png")));
+});
+
+test("Shop product image access follows listing status and creator visibility", async () => {
+  const creatorDb = testEnv.authenticatedContext("publicUser").firestore();
+  const creatorStorage = testEnv.authenticatedContext("publicUser").storage();
+  const followerDb = testEnv.authenticatedContext("trustedFollower").firestore();
+  const followerStorage = testEnv.authenticatedContext("trustedFollower").storage();
+  const strangerStorage = testEnv.unauthenticatedContext().storage();
+  const imagePath = "users/publicUser/products/privacy-mug/cover";
+  const imageRef = ref(creatorStorage, imagePath);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "shopProducts", "privacy-mug"), {
+      creatorUid: "publicUser",
+      creatorName: "Public Artist",
+      creatorUsername: "public_artist",
+      title: "Privacy mug",
+      description: "A product with a protected cover image",
+      imagePath,
+      category: "Ceramics",
+      type: "readyMade",
+      price: 20,
+      quantityAvailable: 1,
+      variations: [],
+      turnaroundAmount: null,
+      turnaroundUnit: null,
+      status: "published",
+    });
+  });
+  await uploadBytes(imageRef, new Uint8Array([137, 80, 78, 71]), { contentType: "image/png" });
+  await assertSucceeds(getBytes(ref(strangerStorage, imagePath)));
+
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "private" }));
+  await assertFails(getBytes(ref(strangerStorage, imagePath)));
+  const followRef = doc(followerDb, "users", "publicUser", "followers", "trustedFollower");
+  await assertSucceeds(setDoc(followRef, { followerUid: "trustedFollower", status: "pending", createdAt: new Date() }));
+  await assertFails(getBytes(ref(followerStorage, imagePath)));
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser", "followers", "trustedFollower"), { status: "following", updatedAt: new Date() }));
+  await assertSucceeds(getBytes(ref(followerStorage, imagePath)));
+  await assertSucceeds(deleteDoc(followRef));
+  await assertFails(getBytes(ref(followerStorage, imagePath)));
+
+  await assertSucceeds(updateDoc(doc(creatorDb, "users", "publicUser"), { profileVisibility: "public" }));
+  await assertSucceeds(getBytes(ref(strangerStorage, imagePath)));
+  await assertSucceeds(updateDoc(doc(creatorDb, "shopProducts", "privacy-mug"), { status: "paused" }));
+  await assertFails(getBytes(ref(strangerStorage, imagePath)));
 });
 
 test("token download URLs bypass direct rules requests while SDK reads still enforce them", async () => {
@@ -1086,6 +1150,68 @@ test("commission requests are private to their participants and creator-reviewed
     updatedAt: new Date(),
   }));
   await assertFails(deleteDoc(doc(requester, "commissionRequests", "request-1")));
+});
+
+test("Shop product listings validate creator ownership, visibility, and listing fields", async () => {
+  const owner = testEnv.authenticatedContext("publicUser").firestore();
+  const visitor = testEnv.unauthenticatedContext().firestore();
+  const stranger = testEnv.authenticatedContext("attacker").firestore();
+  const product = {
+    creatorUid: "publicUser",
+    creatorName: "Public Artist",
+    creatorUsername: "public_artist",
+    title: "Ceramic mug",
+    description: "Handmade to order",
+    imagePath: null,
+    category: "Ceramics",
+    type: "madeToOrder",
+    price: 42,
+    quantityAvailable: 0,
+    variations: [{ name: "Glaze", options: ["Moss", "Clay"] }],
+    turnaroundAmount: 3,
+    turnaroundUnit: "weeks",
+    status: "draft",
+  };
+
+  await assertSucceeds(setDoc(doc(owner, "shopProducts", "mug-1"), product));
+  await assertSucceeds(getDoc(doc(owner, "shopProducts", "mug-1")));
+  await assertFails(getDoc(doc(visitor, "shopProducts", "mug-1")));
+  await assertFails(setDoc(doc(stranger, "shopProducts", "forged-product"), {
+    ...product,
+    creatorUid: "publicUser",
+  }));
+  await assertFails(setDoc(doc(owner, "shopProducts", "wrong-image-path"), {
+    ...product,
+    imagePath: "users/attacker/products/wrong-image-path/cover",
+  }));
+  await assertFails(setDoc(doc(owner, "shopProducts", "bad-type"), {
+    ...product,
+    type: "preOrder",
+  }));
+  await assertFails(setDoc(doc(owner, "shopProducts", "bad-price"), {
+    ...product,
+    price: -1,
+  }));
+  await assertFails(updateDoc(doc(stranger, "shopProducts", "mug-1"), { status: "published" }));
+  await assertSucceeds(updateDoc(doc(owner, "shopProducts", "mug-1"), { status: "published" }));
+  await assertSucceeds(getDoc(doc(visitor, "shopProducts", "mug-1")));
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "shopProducts", "private-mug"), {
+      ...product,
+      creatorUid: "privateUser",
+      creatorName: "Private Artist",
+      creatorUsername: "private_artist",
+      status: "published",
+    });
+    await setDoc(doc(context.firestore(), "users", "privateUser", "followers", "trustedFollower"), {
+      followerUid: "trustedFollower",
+      status: "following",
+      createdAt: new Date(),
+    });
+  });
+  await assertFails(getDoc(doc(visitor, "shopProducts", "private-mug")));
+  await assertSucceeds(getDoc(doc(testEnv.authenticatedContext("trustedFollower").firestore(), "shopProducts", "private-mug")));
 });
 
 test("commission messages are participant-only and quote messages are backend-only", async () => {

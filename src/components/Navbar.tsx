@@ -211,17 +211,12 @@ export default function Navbar() {
             Creators
           </Link>
 
-          <Link href="/commissions" className="transition hover:text-[#75558c]">
-            Commissions
-          </Link>
+          <Link href="/shop" className="transition hover:text-[#75558c]">Shop</Link>
 
           <Link href="/home" className="transition hover:text-[#75558c]">
             Community
           </Link>
 
-          <Link href="/marketplace" className="transition hover:text-[#75558c]">
-            Marketplace
-          </Link>
         </div>
 
                 {/* Right side */}
@@ -283,9 +278,8 @@ export default function Navbar() {
                         {[
                           ["Explore", "/discover"],
                           ["Creators", "/discover#creators"],
-                          ["Commissions", "/commissions"],
+                          ["Shop", "/shop"],
                           ["Community", "/home"],
-                          ["Marketplace", "/marketplace"],
                         ].map(([label, href]) => (
                           <Link
                             key={label}

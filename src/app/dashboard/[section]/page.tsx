@@ -26,6 +26,7 @@ import {
   type CommissionRequest,
 } from "@/app/data/commissionData";
 import SecureStorageImage from "@/components/SecureStorageImage";
+import ShopProductsManager from "../ShopProductsManager";
 import { getDashboardNavItem } from "../dashboardNavigation";
 
 interface BuilderField extends CommissionFormField {
@@ -632,6 +633,38 @@ function CommissionManager() {
   );
 }
 
+type ShopListingMode = "readyMade" | "madeToOrder" | "customWork";
+
+function ShopManager() {
+  const [listingMode, setListingMode] = useState<ShopListingMode>("readyMade");
+  const choices: Array<{ value: ShopListingMode; label: string; detail: string }> = [
+    { value: "readyMade", label: "Ready-made", detail: "Finished product with available stock" },
+    { value: "madeToOrder", label: "Made-to-order", detail: "Product made to agreed options" },
+    { value: "customWork", label: "Custom work", detail: "Open enquiries and creator-set quotes" },
+  ];
+
+  return (
+    <div className="mt-7 space-y-6">
+      <section className="rounded-3xl border border-[#e9e3eb] bg-white p-6 sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Create or manage</p>
+        <h2 className="mt-2 font-serif text-2xl text-[#30283a]">Choose a listing type</h2>
+        <p className="mt-2 text-sm leading-6 text-[#827a89]">Products use the Shop listing editor. Custom work continues to use the existing enquiry, messaging, quote and order workflow.</p>
+        <div className="mt-5 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Shop listing type">
+          {choices.map((choice) => (
+            <button key={choice.value} type="button" role="radio" aria-checked={listingMode === choice.value} onClick={() => setListingMode(choice.value)} className={`rounded-2xl border p-4 text-left transition ${listingMode === choice.value ? "border-[#75558c] bg-[#f7f3f8]" : "border-[#e9e3eb] hover:border-[#cbb9d8]"}`}>
+              <span className="block font-medium text-[#59406f]">{choice.label}</span>
+              <span className="mt-1 block text-xs text-[#827a89]">{choice.detail}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      {listingMode === "readyMade" ? <ShopProductsManager type="readyMade" />
+        : listingMode === "madeToOrder" ? <ShopProductsManager type="madeToOrder" />
+          : <CommissionManager />}
+    </div>
+  );
+}
+
 export default function DashboardSectionPage() {
   const params = useParams<{ section: string }>();
   const item = getDashboardNavItem(params.section);
@@ -654,8 +687,8 @@ export default function DashboardSectionPage() {
       <h1 className="mt-1 font-serif text-3xl text-[#30283a] sm:text-4xl">{item.label}</h1>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-[#827a89]">{item.description}</p>
 
-      {params.section === "commissions" ? (
-        <CommissionManager />
+      {params.section === "shop" || params.section === "products" || params.section === "commissions" ? (
+        <ShopManager />
       ) : (
         <section className="mt-7 rounded-3xl border border-[#e9e3eb] bg-white p-6 sm:p-8">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#eee8f2] font-serif text-2xl text-[#75558c]" aria-hidden="true">

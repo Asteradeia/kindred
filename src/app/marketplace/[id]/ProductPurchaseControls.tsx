@@ -21,7 +21,9 @@ export default function ProductPurchaseControls({
       ? (product.preOrderLimit ?? 0) - (product.preOrdersReserved ?? 0)
       : product.type === "Digital"
         ? 99
-        : product.quantityAvailable;
+        : product.type === "Made to Order" || product.type === "Made-to-order"
+          ? 99
+          : product.quantityAvailable;
 
   const handleAddToBasket = () => {
   const missingVariations = product.variations?.filter(

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useBasket } from "../data/BasketContext";
+import SecureStorageImage from "@/components/SecureStorageImage";
 
 export default function BasketPage() {
   const { items, removeFromBasket, updateQuantity } = useBasket();
@@ -15,7 +16,7 @@ export default function BasketPage() {
     <main className="min-h-screen bg-[#faf8f5] text-[#46394f]">
       <div className="mx-auto max-w-5xl px-6 py-12">
         <Link
-          href="/marketplace"
+          href="/shop"
           className="text-sm text-[#9277a8] transition hover:text-[#59406f]"
         >
           ← Continue shopping
@@ -40,7 +41,7 @@ export default function BasketPage() {
             </p>
 
             <Link
-              href="/marketplace"
+              href="/shop"
               className="mt-6 inline-block rounded-full bg-[#75558c] px-6 py-3 text-sm text-white transition hover:bg-[#59406f]"
             >
               Explore marketplace
@@ -55,13 +56,9 @@ export default function BasketPage() {
                   className="flex gap-4 rounded-2xl border border-[#e5dce9] bg-white p-4"
                 >
                   <div className="h-28 w-28 shrink-0 overflow-hidden rounded-xl bg-[#eee8f2]">
-                    {item.product.images[0] && (
-                      <img
-                        src={item.product.images[0]}
-                        alt={item.product.title}
-                        className="h-full w-full object-cover"
-                      />
-                    )}
+                    {item.product.images[0] && (item.product.images[0].startsWith("users/")
+                      ? <SecureStorageImage src={item.product.images[0]} alt={item.product.title} className="h-full w-full object-cover" />
+                      : <img src={item.product.images[0]} alt={item.product.title} className="h-full w-full object-cover" />)}
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -102,12 +99,14 @@ export default function BasketPage() {
         index,
         Math.min(
           item.quantity + 1,
-          item.product.type === "Pre-order"
+            item.product.type === "Pre-order"
             ? (item.product.preOrderLimit ?? 0) -
                 (item.product.preOrdersReserved ?? 0)
             : item.product.type === "Digital"
               ? 99
-              : item.product.quantityAvailable
+              : item.product.type === "Made to Order" || item.product.type === "Made-to-order"
+                ? 99
+                : item.product.quantityAvailable
         )
       )
     }
@@ -118,7 +117,9 @@ export default function BasketPage() {
             (item.product.preOrdersReserved ?? 0)
         : item.product.type === "Digital"
           ? 99
-          : item.product.quantityAvailable)
+          : item.product.type === "Made to Order" || item.product.type === "Made-to-order"
+            ? 99
+            : item.product.quantityAvailable)
     }
     className="px-4 py-2 text-[#75558c] transition hover:bg-[#eee8f2] disabled:opacity-40"
   >

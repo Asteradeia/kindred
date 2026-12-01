@@ -53,6 +53,15 @@ service firebase.storage {
           && canReadProfileContent(uid));
     }
 
+    function canReadPublishedShopProductImage(uid, productId) {
+      let productPath = /databases/(default)/documents/shopProducts/$(productId);
+      return owns(uid)
+        || (firestore.exists(productPath)
+          && firestore.get(productPath).data.creatorUid == uid
+          && firestore.get(productPath).data.status == 'published'
+          && canReadProfileContent(uid));
+    }
+
     function canAccessCommissionRequest(requestId) {
       return signedIn()
         && firestore.exists(/databases/(default)/documents/commissionRequests/$(requestId))
@@ -102,7 +111,7 @@ service firebase.storage {
 
     // Marketplace product images
     match /users/{uid}/products/{productId}/{fileName} {
-      allow read: if true;
+      allow read: if canReadPublishedShopProductImage(uid, productId);
       allow create, update: if owns(uid) && validImage();
       allow delete: if owns(uid);
     }

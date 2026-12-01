@@ -28,13 +28,14 @@ export async function deleteUserContent(uid: string): Promise<void> {
     throw new Error("You can only delete content owned by the signed-in account.");
   }
 
-  const [posts, comments, portfolio, followers, following, listings] = await Promise.all([
+  const [posts, comments, portfolio, followers, following, listings, products] = await Promise.all([
     getDocs(query(collection(db, "posts"), where("authorUid", "==", uid))),
     getDocs(query(collection(db, "comments"), where("authorUid", "==", uid))),
     getDocs(collection(db, "users", uid, "portfolio")),
     getDocs(collection(db, "users", uid, "followers")),
     getDocs(query(collectionGroup(db, "followers"), where("followerUid", "==", uid))),
     getDocs(query(collection(db, "commissionListings"), where("creatorUid", "==", uid))),
+    getDocs(query(collection(db, "shopProducts"), where("creatorUid", "==", uid))),
   ]);
   const ownedDocuments = [
     ...posts.docs,
@@ -43,6 +44,7 @@ export async function deleteUserContent(uid: string): Promise<void> {
     ...followers.docs,
     ...following.docs,
     ...listings.docs,
+    ...products.docs,
   ];
 
   for (let offset = 0; offset < ownedDocuments.length; offset += 450) {
