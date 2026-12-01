@@ -7,6 +7,7 @@ import { useAuth } from "@/app/data/AuthContext";
 import { auth } from "@/lib/firebase";
 import {
   createCommissionListing,
+  getCreatorCommissionOrders,
   getCreatorCommissionListings,
   getCreatorCommissionRequests,
   setCommissionRequestReview,
@@ -20,6 +21,7 @@ import {
   type CommissionListing,
   type CommissionOptionGroup,
   type CommissionListingInput,
+  type CommissionOrder,
   type CommissionTurnaroundUnit,
   type CommissionRequest,
 } from "@/app/data/commissionData";
@@ -47,6 +49,7 @@ function CommissionManager() {
   const { user, profile } = useAuth();
   const [listings, setListings] = useState<CommissionListing[]>([]);
   const [requests, setRequests] = useState<CommissionRequest[]>([]);
+  const [orders, setOrders] = useState<CommissionOrder[]>([]);
   const [activeTab, setActiveTab] = useState<CommissionTab>("listings");
   const tabListRef = useRef<HTMLDivElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -73,6 +76,8 @@ function CommissionManager() {
   const [message, setMessage] = useState("");
   const [requestsLoading, setRequestsLoading] = useState(true);
   const [requestsError, setRequestsError] = useState("");
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState("");
 
   function updateFormField(fieldId: string, updates: Partial<BuilderField>) {
     setFormFields((current) => current.map((field) => field.id === fieldId ? { ...field, ...updates } : field));
@@ -254,8 +259,31 @@ function CommissionManager() {
         if (active) setRequestsError("Incoming commission requests could not load. Check your connection and try again.");
       })
       .finally(() => { if (active) setRequestsLoading(false); });
+    getCreatorCommissionOrders(user.uid)
+      .then((items) => {
+        if (active) {
+          setOrders(items);
+          setOrdersError("");
+        }
+      })
+      .catch((loadError: unknown) => {
+        console.error("Failed to load creator commission orders", {
+          requestedUid: user.uid,
+          authenticatedUid: auth.currentUser?.uid ?? null,
+          projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+          error: loadError,
+        });
+        if (active) setOrdersError("Commission orders could not load. Check your connection and try again.");
+      })
+      .finally(() => { if (active) setOrdersLoading(false); });
     return () => { active = false; };
   }, [user]);
+
+  const incomingRequests = requests.filter((request) =>
+    !["accepted", "declined", "cancelled"].includes(request.status),
+  );
+  const activeOrders = orders.filter((order) => ["accepted", "inProgress"].includes(order.status));
+  const completedOrders = orders.filter((order) => order.status === "completed");
 
   async function retryRequests() {
     if (!user) return;
@@ -276,6 +304,25 @@ function CommissionManager() {
       setRequestsError("Incoming commission requests could not load. Check your connection and try again.");
     } finally {
       setRequestsLoading(false);
+    }
+  }
+
+  async function retryOrders() {
+    if (!user) return;
+    setOrdersLoading(true);
+    setOrdersError("");
+    try {
+      setOrders(await getCreatorCommissionOrders(user.uid));
+    } catch (loadError) {
+      console.error("Retry failed to load creator commission orders", {
+        requestedUid: user.uid,
+        authenticatedUid: auth.currentUser?.uid ?? null,
+        projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+        error: loadError,
+      });
+      setOrdersError("Commission orders could not load. Check your connection and try again.");
+    } finally {
+      setOrdersLoading(false);
     }
   }
 
@@ -418,7 +465,7 @@ function CommissionManager() {
       }}>
         {([
           ["listings", `My listings (${listings.length})`],
-          ["requests", `Incoming requests (${requests.length})`],
+          ["requests", `Incoming requests (${incomingRequests.length})`],
           ["active", "Active orders"],
           ["completed", "Completed"],
         ] as const).map(([tab, label]) => <button key={tab} id={`commission-tab-${tab}`} type="button" role="tab" aria-controls="commission-tabpanel" aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1} onClick={() => setActiveTab(tab)} className={`whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-medium transition ${activeTab === tab ? "bg-[#75558c] text-white" : "bg-white text-[#75558c] hover:bg-[#eee8f2]"}`}>{label}</button>)}
@@ -559,11 +606,11 @@ function CommissionManager() {
         </section>
         <section hidden={activeTab !== "requests"} className="rounded-3xl border border-[#e9e3eb] bg-white p-6">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Requests from customers</p>
-          <h2 className="mt-2 font-serif text-xl text-[#30283a]">Incoming requests ({requests.length})</h2>
+          <h2 className="mt-2 font-serif text-xl text-[#30283a]">Incoming requests ({incomingRequests.length})</h2>
           <p className="mt-2 text-sm leading-6 text-[#827a89]">Review a request and decide how to respond.</p>
           {requestsError && <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800"><span>{requestsError}</span><button type="button" disabled={requestsLoading} onClick={() => void retryRequests()} className="rounded-full border border-red-200 bg-white px-4 py-2 text-xs font-medium text-red-800 disabled:opacity-50">{requestsLoading ? "Retrying…" : "Try again"}</button></div>}
           <div className="mt-5 space-y-3">
-            {requestsLoading ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Loading incoming requests…</p> : requestsError ? null : requests.length === 0 ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">You have no commission requests yet.</p> : requests.map((request) => (
+            {requestsLoading ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Loading incoming requests…</p> : requestsError ? null : incomingRequests.length === 0 ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">You have no open commission requests.</p> : incomingRequests.map((request) => (
               <article key={request.id} className="rounded-2xl bg-[#faf8f5] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium text-[#59406f]">{request.listingTitle}</h3><span className="rounded-full bg-white px-3 py-1 text-xs capitalize text-[#827a89]">{request.status.replace(/([A-Z])/g, " $1")}</span></div>
                 <p className="mt-2 text-xs text-[#827a89]">Customer · {request.requesterUid.slice(0, 8)}</p>
@@ -572,13 +619,13 @@ function CommissionManager() {
                 {request.selectedExtras && request.selectedExtras.length > 0 && <p className="mt-1 text-xs text-[#62596b]">Extras: {request.selectedExtras.map((extra) => `${extra.name} × ${extra.quantity}`).join(" · ")}</p>}
                 {request.estimatedTotal !== undefined && <p className="mt-1 text-xs font-medium text-[#75558c]">{request.estimatedTotal === null ? "Custom quote requested; final price to be set by you." : `Customer estimate at enquiry: €${request.estimatedTotal.toFixed(2)}`}</p>}
                 {Object.keys(request.formAnswers).length > 0 && <details className="mt-3"><summary className="cursor-pointer text-sm text-[#75558c]">View form answers</summary><dl className="mt-2 space-y-2 text-sm">{Object.entries(request.formAnswers).map(([key, value]) => <div key={key}><dt className="font-medium text-[#62596b]">{key}</dt><dd className="text-[#827a89]">{Array.isArray(value) ? value.join(", ") : String(value ?? "")}</dd></div>)}</dl></details>}
-                {request.status !== "declined" && request.status !== "cancelled" && request.status !== "awaitingPayment" && <div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => void reviewRequest(request.id, "underDiscussion")} className="rounded-full border border-[#dcd2e2] bg-white px-4 py-2 text-xs text-[#75558c]">Discuss</button><button type="button" onClick={() => void reviewRequest(request.id, "awaitingCustomer")} className="rounded-full border border-[#dcd2e2] bg-white px-4 py-2 text-xs text-[#75558c]">Ask customer</button><button type="button" onClick={() => void reviewRequest(request.id, "declined")} className="rounded-full border border-red-200 bg-white px-4 py-2 text-xs text-red-700">Decline</button></div>}
+                <div className="mt-4 flex flex-wrap gap-2"><Link href={`/commissions/requests/${request.id}`} className="rounded-full bg-[#75558c] px-4 py-2 text-xs font-medium text-white">Open enquiry</Link>{request.status !== "declined" && request.status !== "cancelled" && request.status !== "accepted" && <button type="button" onClick={() => void reviewRequest(request.id, "declined")} className="rounded-full border border-red-200 bg-white px-4 py-2 text-xs text-red-700">Decline request</button>}</div>
               </article>
             ))}
           </div>
         </section>
-        {activeTab === "active" && <section className="rounded-3xl border border-[#e9e3eb] bg-white p-6"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Commission work</p><h2 className="mt-2 font-serif text-xl text-[#30283a]">Active orders</h2><p className="mt-3 rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Accepted quotes and paid orders will appear here once order conversion and payments are implemented.</p></section>}
-        {activeTab === "completed" && <section className="rounded-3xl border border-[#e9e3eb] bg-white p-6"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Commission history</p><h2 className="mt-2 font-serif text-xl text-[#30283a]">Completed orders</h2><p className="mt-3 rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Completed commission orders will appear here when delivery and completion are available.</p></section>}
+        {activeTab === "active" && <section className="rounded-3xl border border-[#e9e3eb] bg-white p-6"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Commission work</p><h2 className="mt-2 font-serif text-xl text-[#30283a]">Active orders ({activeOrders.length})</h2><p className="mt-2 text-sm text-[#827a89]">Accepted quotes become active orders. Payment and delivery are not handled here.</p>{ordersError && <div role="alert" className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-800"><p>{ordersError}</p><button type="button" disabled={ordersLoading} onClick={() => void retryOrders()} className="mt-2 underline disabled:opacity-50">{ordersLoading ? "Retrying…" : "Try again"}</button></div>}<div className="mt-5 space-y-3">{ordersLoading ? <p role="status" className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Loading active orders…</p> : ordersError ? null : activeOrders.length === 0 ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">No accepted commission orders yet.</p> : activeOrders.map((order) => <article key={order.id} className="rounded-2xl bg-[#faf8f5] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-medium text-[#59406f]">{order.listingTitle}</h3><p className="mt-1 text-xs text-[#827a89]">Customer · {order.requesterUid.slice(0, 8)}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs text-[#75558c]">{order.status === "accepted" ? "Accepted" : "In progress"}</span></div><p className="mt-3 text-sm font-medium text-[#75558c]">Agreed price · €{order.acceptedQuote.price.toFixed(2)}</p><p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm text-[#62596b]">{order.acceptedQuote.scope}</p><dl className="mt-3 grid gap-2 text-xs text-[#62596b] sm:grid-cols-2"><div><dt className="text-[#827a89]">Estimated start</dt><dd>{order.estimatedStartDate}</dd></div><div><dt className="text-[#827a89]">Estimated completion</dt><dd>{order.estimatedCompletionDate}</dd></div></dl><Link href={`/commissions/requests/${order.requestId}`} className="mt-4 inline-flex text-xs font-medium text-[#75558c] underline">Open enquiry and messages</Link></article>)}</div></section>}
+        {activeTab === "completed" && <section className="rounded-3xl border border-[#e9e3eb] bg-white p-6"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#a098a5]">Commission history</p><h2 className="mt-2 font-serif text-xl text-[#30283a]">Completed orders ({completedOrders.length})</h2><p className="mt-2 text-sm text-[#827a89]">Orders move here after a trusted completion workflow is added.</p>{ordersError && <div role="alert" className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-800"><p>{ordersError}</p><button type="button" disabled={ordersLoading} onClick={() => void retryOrders()} className="mt-2 underline disabled:opacity-50">{ordersLoading ? "Retrying…" : "Try again"}</button></div>}<div className="mt-5 space-y-3">{ordersLoading ? <p role="status" className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">Loading completed orders…</p> : ordersError ? null : completedOrders.length === 0 ? <p className="rounded-2xl bg-[#faf8f5] px-4 py-3 text-sm text-[#827a89]">There are no completed commission orders yet.</p> : completedOrders.map((order) => <article key={order.id} className="rounded-2xl bg-[#faf8f5] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-medium text-[#59406f]">{order.listingTitle}</h3><p className="mt-1 text-xs text-[#827a89]">Customer · {order.requesterUid.slice(0, 8)}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs text-[#75558c]">Completed</span></div><p className="mt-3 text-sm font-medium text-[#75558c]">Agreed price · €{order.acceptedQuote.price.toFixed(2)}</p><p className="mt-2 line-clamp-2 whitespace-pre-wrap text-sm text-[#62596b]">{order.acceptedQuote.scope}</p><dl className="mt-3 grid gap-2 text-xs text-[#62596b] sm:grid-cols-2"><div><dt className="text-[#827a89]">Estimated start</dt><dd>{order.estimatedStartDate}</dd></div><div><dt className="text-[#827a89]">Estimated completion</dt><dd>{order.estimatedCompletionDate}</dd></div></dl><Link href={`/commissions/requests/${order.requestId}`} className="mt-4 inline-flex text-xs font-medium text-[#75558c] underline">Open enquiry and messages</Link></article>)}</div></section>}
       </div>
       {activeTab === "listings" && <Link href="/commissions" className="mt-5 inline-flex min-h-11 items-center rounded-full border border-[#dcd2e2] bg-white px-5 text-sm font-medium text-[#75558c] hover:bg-[#f7f3f8]">Browse commission listings</Link>}
     </>

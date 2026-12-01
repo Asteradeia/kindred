@@ -19,6 +19,8 @@ import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, setDoc } from "firebase/firestore";
 
 const projectId = "demo-kindred";
+const authPort = Number(process.env.AUTH_EMULATOR_PORT ?? 9099);
+const functionsPort = Number(process.env.FUNCTIONS_EMULATOR_PORT ?? 5001);
 const app = initializeApp({
   apiKey: "demo-api-key",
   authDomain: `${projectId}.firebaseapp.com`,
@@ -26,9 +28,9 @@ const app = initializeApp({
   appId: "1:1234567890:web:kindred-profile-counts-test",
 }, `profile-counts-${Date.now()}`);
 const auth = getAuth(app);
-connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+connectAuthEmulator(auth, `http://127.0.0.1:${authPort}`, { disableWarnings: true });
 const functions = getFunctions(app);
-connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+connectFunctionsEmulator(functions, "127.0.0.1", functionsPort);
 const callCounts = httpsCallable(functions, "getProfileFollowCounts");
 
 let testEnv;

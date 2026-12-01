@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:integration": "firebase emulators:exec --only auth,firestore,storage,functions --project demo-kindred \"node --test --test-concurrency=1 tests/firestore.rules.test.mjs tests/auth-emulator.test.mjs tests/profile-counts.function.test.mjs\""
+    "test:integration": "firebase emulators:exec --only auth,firestore,storage,functions --project demo-kindred \"node --test --test-concurrency=1 tests/firestore.rules.test.mjs tests/auth-emulator.test.mjs tests/profile-counts.function.test.mjs tests/commission-workflow.function.test.mjs\""
   },
   "dependencies": {
     "firebase": "^13.4.0",

@@ -17,6 +17,7 @@ import {
 } from "firebase/auth";
 
 const projectId = "demo-kindred";
+const authPort = Number(process.env.AUTH_EMULATOR_PORT ?? 9099);
 const app = initializeApp(
   {
     apiKey: "demo-api-key",
@@ -27,7 +28,7 @@ const app = initializeApp(
   `auth-flow-${Date.now()}`,
 );
 const auth = getAuth(app);
-connectAuthEmulator(auth, "http://127.0.0.1:9099", {
+connectAuthEmulator(auth, `http://127.0.0.1:${authPort}`, {
   disableWarnings: true,
 });
 
@@ -40,7 +41,7 @@ after(async () => {
 
 async function getActionCode(kind, email) {
   const response = await fetch(
-    `http://127.0.0.1:9099/emulator/v1/projects/${projectId}/oobCodes`,
+    `http://127.0.0.1:${authPort}/emulator/v1/projects/${projectId}/oobCodes`,
   );
   assert.equal(response.ok, true, "Auth emulator should expose action codes");
   const { oobCodes } = await response.json();

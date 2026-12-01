@@ -1,11 +1,16 @@
 import {
+  addDoc,
   collection,
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
+  orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
+  type Unsubscribe,
   updateDoc,
   where,
 } from "firebase/firestore";
@@ -43,6 +48,7 @@ export type CommissionRequestStatus =
   | "awaitingCustomer"
   | "quoteSent"
   | "awaitingPayment"
+  | "accepted"
   | "declined"
   | "cancelled";
 
@@ -157,6 +163,44 @@ export interface CommissionRequest {
     unitPrice: number;
   }>;
   estimatedTotal?: number | null;
+  currentQuoteId?: string;
+  acceptedQuoteId?: string;
+  orderId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CommissionQuote {
+  price: number;
+  scope: string;
+  estimatedStartDate: string;
+  estimatedCompletionDate: string;
+  revisionsIncluded: number;
+  notes: string;
+}
+
+export interface CommissionMessage {
+  id: string;
+  senderUid: string;
+  type: "text" | "quote";
+  text?: string;
+  kind?: "message" | "clarificationRequest" | "clarificationResponse";
+  quote?: CommissionQuote;
+  createdAt?: unknown;
+}
+
+export interface CommissionOrder {
+  id: string;
+  requestId: string;
+  listingId: string;
+  listingTitle: string;
+  requesterUid: string;
+  creatorUid: string;
+  acceptedQuote: CommissionQuote;
+  estimatedStartDate: string;
+  estimatedCompletionDate: string;
+  status: "accepted" | "inProgress" | "completed" | "cancelled";
+  createdAt?: unknown;
 }
 
 function validateFormAnswers(
@@ -451,6 +495,161 @@ export async function getCustomerCommissionRequests(
     query(collection(db, "commissionRequests"), where("requesterUid", "==", requesterUid)),
   );
   return snapshot.docs.map((item) => parseRequest(item.id, item.data()));
+}
+
+export async function getParticipantCommissionRequests(uid: string): Promise<CommissionRequest[]> {
+  requireOwner(uid);
+  const [asCustomer, asCreator] = await Promise.all([
+    getCustomerCommissionRequests(uid),
+    getCreatorCommissionRequests(uid),
+  ]);
+  return [...new Map([...asCustomer, ...asCreator].map((request) => [request.id, request])).values()]
+    .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
+}
+
+export async function getCommissionRequestForParticipant(requestId: string): Promise<CommissionRequest | null> {
+  if (!auth.currentUser) throw new Error("Sign in to view this enquiry.");
+  const snapshot = await getDoc(doc(db, "commissionRequests", requestId));
+  return snapshot.exists() ? parseRequest(snapshot.id, snapshot.data()) : null;
+}
+
+export function listenToCommissionMessages(
+  requestId: string,
+  onMessages: (messages: CommissionMessage[]) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  if (!auth.currentUser) throw new Error("Sign in to view enquiry messages.");
+  return onSnapshot(
+    query(collection(db, "commissionRequests", requestId, "messages"), orderBy("createdAt", "asc")),
+    (snapshot) => onMessages(snapshot.docs.map((message) => ({
+      id: message.id,
+      ...(message.data() as Omit<CommissionMessage, "id">),
+    }))),
+    (error) => onError(error),
+  );
+}
+
+export async function sendCommissionMessage(
+  requestId: string,
+  text: string,
+): Promise<void> {
+  const senderUid = auth.currentUser?.uid;
+  if (!senderUid) throw new Error("Sign in to send a message.");
+  const message = text.trim();
+  if (!message || message.length > 5000) throw new Error("Messages must be between 1 and 5,000 characters.");
+  await addDoc(collection(db, "commissionRequests", requestId, "messages"), {
+    senderUid,
+    type: "text",
+    kind: "message",
+    text: message,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function requestCommissionClarification(
+  requestId: string,
+  text: string,
+): Promise<void> {
+  const creatorUid = auth.currentUser?.uid;
+  if (!creatorUid) throw new Error("Sign in to request more information.");
+  const message = text.trim();
+  if (!message || message.length > 5000) throw new Error("Add a question between 1 and 5,000 characters.");
+  const requestRef = doc(db, "commissionRequests", requestId);
+  const messageRef = doc(collection(db, "commissionRequests", requestId, "messages"));
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(requestRef);
+    if (!snapshot.exists() || snapshot.data().creatorUid !== creatorUid) {
+      throw new Error("Only the creator can request information for this enquiry.");
+    }
+    if (!["submitted", "underDiscussion", "quoteSent"].includes(snapshot.data().status)) {
+      throw new Error("This enquiry cannot receive a clarification request in its current state.");
+    }
+    transaction.set(messageRef, {
+      senderUid: creatorUid,
+      type: "text",
+      kind: "clarificationRequest",
+      text: message,
+      createdAt: serverTimestamp(),
+    });
+    transaction.update(requestRef, {
+      status: "awaitingCustomer",
+      creatorNote: message.slice(0, 2000),
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function replyToCommissionClarification(
+  requestId: string,
+  text: string,
+): Promise<void> {
+  const requesterUid = auth.currentUser?.uid;
+  if (!requesterUid) throw new Error("Sign in to respond to this enquiry.");
+  const message = text.trim();
+  if (!message || message.length > 5000) throw new Error("Add a reply between 1 and 5,000 characters.");
+  const requestRef = doc(db, "commissionRequests", requestId);
+  const messageRef = doc(collection(db, "commissionRequests", requestId, "messages"));
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(requestRef);
+    if (!snapshot.exists() || snapshot.data().requesterUid !== requesterUid) {
+      throw new Error("Only the customer can respond to this enquiry.");
+    }
+    if (snapshot.data().status !== "awaitingCustomer") {
+      throw new Error("This enquiry is not waiting for your response.");
+    }
+    transaction.set(messageRef, {
+      senderUid: requesterUid,
+      type: "text",
+      kind: "clarificationResponse",
+      text: message,
+      createdAt: serverTimestamp(),
+    });
+    transaction.update(requestRef, {
+      status: "underDiscussion",
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function sendCommissionQuote(requestId: string, quote: CommissionQuote): Promise<string> {
+  if (!auth.currentUser) throw new Error("Sign in to send a quote.");
+  const callable = httpsCallable<{ requestId: string; quote: CommissionQuote }, { quoteId: string }>(
+    functions,
+    "sendCommissionQuote",
+  );
+  return (await callable({ requestId, quote })).data.quoteId;
+}
+
+export async function acceptCommissionQuote(requestId: string, quoteId: string): Promise<string> {
+  if (!auth.currentUser) throw new Error("Sign in to accept a quote.");
+  const callable = httpsCallable<
+    { requestId: string; quoteId: string },
+    { orderId: string; alreadyAccepted: boolean }
+  >(functions, "acceptCommissionQuote");
+  return (await callable({ requestId, quoteId })).data.orderId;
+}
+
+export async function declineCommissionQuote(requestId: string, quoteId: string): Promise<void> {
+  if (!auth.currentUser) throw new Error("Sign in to decline a quote.");
+  const callable = httpsCallable<{ requestId: string; quoteId: string }, { status: "declined" }>(
+    functions,
+    "declineCommissionQuote",
+  );
+  await callable({ requestId, quoteId });
+}
+
+export async function getCommissionOrder(orderId: string): Promise<CommissionOrder | null> {
+  if (!auth.currentUser) throw new Error("Sign in to view this order.");
+  const snapshot = await getDoc(doc(db, "commissionOrders", orderId));
+  return snapshot.exists()
+    ? ({ id: snapshot.id, ...snapshot.data() } as CommissionOrder)
+    : null;
+}
+
+export async function getCreatorCommissionOrders(uid: string): Promise<CommissionOrder[]> {
+  requireOwner(uid);
+  const snapshot = await getDocs(query(collection(db, "commissionOrders"), where("creatorUid", "==", uid)));
+  return snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as CommissionOrder));
 }
 
 export async function getCreatorCommissionRequests(

@@ -49,12 +49,17 @@ if (
   typeof window !== "undefined" &&
   process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true"
 ) {
-  connectAuthEmulator(auth, "http://127.0.0.1:9099", {
+  const emulatorHost = process.env.NEXT_PUBLIC_FIREBASE_EMULATOR_HOST ?? "127.0.0.1";
+  const emulatorPort = (configured: string | undefined, fallback: number) => {
+    const value = Number(configured);
+    return Number.isInteger(value) && value > 0 && value <= 65535 ? value : fallback;
+  };
+  connectAuthEmulator(auth, `http://${emulatorHost}:${emulatorPort(process.env.NEXT_PUBLIC_FIREBASE_EMULATOR_AUTH_PORT, 9099)}`, {
     disableWarnings: true,
   });
-  connectFirestoreEmulator(db, "127.0.0.1", 8080);
-  connectStorageEmulator(storage, "127.0.0.1", 9199);
-  connectFunctionsEmulator(functions, "127.0.0.1", 5001);
+  connectFirestoreEmulator(db, emulatorHost, emulatorPort(process.env.NEXT_PUBLIC_FIREBASE_EMULATOR_FIRESTORE_PORT, 8080));
+  connectStorageEmulator(storage, emulatorHost, emulatorPort(process.env.NEXT_PUBLIC_FIREBASE_EMULATOR_STORAGE_PORT, 9199));
+  connectFunctionsEmulator(functions, emulatorHost, emulatorPort(process.env.NEXT_PUBLIC_FIREBASE_EMULATOR_FUNCTIONS_PORT, 5001));
 }
 
 export default app;

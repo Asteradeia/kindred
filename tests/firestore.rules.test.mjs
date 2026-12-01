@@ -24,6 +24,8 @@ import {
 import { deleteObject, getBytes, getDownloadURL, listAll, ref, uploadBytes } from "firebase/storage";
 
 const projectId = "demo-kindred";
+const firestorePort = Number(process.env.FIRESTORE_EMULATOR_PORT ?? 8080);
+const storagePort = Number(process.env.STORAGE_EMULATOR_PORT ?? 9199);
 const notificationPreferences = {
   likes: true,
   comments: false,
@@ -162,12 +164,12 @@ before(async () => {
     projectId,
     firestore: {
       host: "127.0.0.1",
-      port: 8080,
+      port: firestorePort,
       rules: await readFile("firestore.rules", "utf8"),
     },
     storage: {
       host: "127.0.0.1",
-      port: 9199,
+      port: storagePort,
       rules: await readFile("storage.rules", "utf8"),
     },
   });
@@ -1052,6 +1054,29 @@ test("commission requests are private to their participants and creator-reviewed
     creatorNote: "Please share a reference.",
     updatedAt: new Date(),
   }));
+  await assertSucceeds(setDoc(doc(creator, "commissionRequests", "request-1", "messages", "clarification-question"), {
+    senderUid: "publicUser",
+    type: "text",
+    kind: "clarificationRequest",
+    text: "Could you share a reference?",
+    createdAt: new Date(),
+  }));
+  await assertSucceeds(updateDoc(doc(creator, "commissionRequests", "request-1"), {
+    status: "awaitingCustomer",
+    creatorNote: "Could you share a reference?",
+    updatedAt: new Date(),
+  }));
+  await assertSucceeds(setDoc(doc(requester, "commissionRequests", "request-1", "messages", "clarification-reply"), {
+    senderUid: "attacker",
+    type: "text",
+    kind: "clarificationResponse",
+    text: "Here is a reference.",
+    createdAt: new Date(),
+  }));
+  await assertSucceeds(updateDoc(doc(requester, "commissionRequests", "request-1"), {
+    status: "underDiscussion",
+    updatedAt: new Date(),
+  }));
   await assertSucceeds(updateDoc(doc(requester, "commissionRequests", "request-1"), {
     status: "cancelled",
     updatedAt: new Date(),
@@ -1063,7 +1088,7 @@ test("commission requests are private to their participants and creator-reviewed
   await assertFails(deleteDoc(doc(requester, "commissionRequests", "request-1")));
 });
 
-test("commission messages are private, immutable participant messages and creator-only quotes", async () => {
+test("commission messages are participant-only and quote messages are backend-only", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "commissionRequests", "message-request"), {
       requesterUid: "attacker",
@@ -1112,7 +1137,10 @@ test("commission messages are private, immutable participant messages and creato
     },
     createdAt: new Date(),
   };
-  await assertSucceeds(setDoc(messagePath(creator, "creator-quote"), quote));
+  await assertFails(setDoc(messagePath(creator, "creator-quote"), quote));
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionRequests", "message-request", "messages", "creator-quote"), quote);
+  });
   await assertSucceeds(getDoc(messagePath(requester, "creator-quote")));
   await assertFails(updateDoc(messagePath(requester, "creator-quote"), {
     quote: { ...quote.quote, price: 1 },
@@ -1134,6 +1162,28 @@ test("commission messages are private, immutable participant messages and creato
     text: "Status changed",
     createdAt: new Date(),
   }));
+});
+
+test("commission orders are participant-readable and never client-writable", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "commissionOrders", "order-private"), {
+      requestId: "message-request",
+      requesterUid: "attacker",
+      creatorUid: "publicUser",
+      status: "accepted",
+    });
+  });
+  const requester = testEnv.authenticatedContext("attacker").firestore();
+  const creator = testEnv.authenticatedContext("publicUser").firestore();
+  const stranger = testEnv.authenticatedContext("privateUser").firestore();
+  const order = { requesterUid: "attacker", creatorUid: "publicUser", status: "accepted" };
+
+  await assertSucceeds(getDoc(doc(requester, "commissionOrders", "order-private")));
+  await assertSucceeds(getDoc(doc(creator, "commissionOrders", "order-private")));
+  await assertFails(getDoc(doc(stranger, "commissionOrders", "order-private")));
+  await assertFails(setDoc(doc(requester, "commissionOrders", "forged-order"), order));
+  await assertFails(updateDoc(doc(creator, "commissionOrders", "order-private"), { status: "complete" }));
+  await assertFails(deleteDoc(doc(creator, "commissionOrders", "order-private")));
 });
 
 test("commission request attachments are readable only by participants", async () => {
